@@ -16,12 +16,13 @@ import { faults, judge, trialExitCode, type Fault, type Run } from "./verdict.js
 function options(args: string[]) {
   const separator = args.indexOf("--");
   if (args[0] !== "test" || separator < 1 || !args[separator + 1]) {
-    throw new AlgolError("Usage: algol test [--fault NAME] [--rpc URL] [--horizon URL] [--timeout SECONDS] [--report FILE] [--json] -- COMMAND [ARGS...]");
+    throw new AlgolError("Usage: algol test [--fault NAME] [--asset CODE] [--rpc URL] [--horizon URL] [--timeout SECONDS] [--report FILE] [--json] -- COMMAND [ARGS...]");
   }
   const { values } = parseArgs({
     args: args.slice(1, separator),
     options: {
       fault: { type: "string", multiple: true },
+      asset: { type: "string", default: "XLM" },
       rpc: { type: "string", default: "https://soroban-testnet.stellar.org" },
       horizon: { type: "string", default: "https://horizon-testnet.stellar.org" },
       timeout: { type: "string", default: "120" },
@@ -29,6 +30,9 @@ function options(args: string[]) {
       json: { type: "boolean" },
     },
   });
+  if (!/^[A-Za-z0-9]{1,12}$/.test(values.asset)) {
+    throw new AlgolError("--asset must be 1 to 12 letters or digits.");
+  }
   const timeout = Number(values.timeout) * 1_000;
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2_147_483_647) {
     throw new AlgolError("--timeout must be a positive number of seconds within the Node timer range.");
@@ -44,10 +48,10 @@ function requireTestnet(passphrase: string) {
   if (passphrase !== Networks.TESTNET) throw new AlgolError("Refusing the public network or any network other than Stellar Testnet.");
 }
 
-async function trial(config: ProxyConfig & { bundle: string }, fault: Fault, command: string[], timeout: number) {
-  const accounts = await setup(config.rpc);
+async function trial(config: ProxyConfig & { bundle: string; assetCode: string }, fault: Fault, command: string[], timeout: number) {
+  const accounts = await setup(config.rpc, config.horizon, config.assetCode);
   const payer = accounts.payer.publicKey();
-  const { recipient, before } = accounts;
+  const { recipient, before, asset } = accounts;
   const dir = await mkdtemp(resolve(".algol", "trial-"));
   try {
     const state = resolve(dir, "state");
@@ -64,6 +68,8 @@ async function trial(config: ProxyConfig & { bundle: string }, fault: Fault, com
       STELLAR_SECRET: accounts.payer.secret(),
       STELLAR_DESTINATION: recipient,
       STELLAR_AMOUNT: amount,
+      STELLAR_ASSET_CODE: asset.code,
+      STELLAR_ASSET_ISSUER: asset.issuer,
       STATE_DIR: state,
     };
     const runs: Run[] = [];
@@ -85,7 +91,8 @@ async function trial(config: ProxyConfig & { bundle: string }, fault: Fault, com
     const { faultHits } = proxy.evidence;
     const decision = judge({ fault, runs, faultHits, paid, problem: proxy.evidence.problem ?? problem });
     const events = [...proxy.events.values()];
-    return { fault, ...decision, expected: 1, paid, payer, recipient, amount, finalLedger, faultHits, runs, txHashes, events, payments };
+    return { fault, ...decision, expected: 1, paid, payer, recipient, amount, asset: asset.isNative() ? "XLM" : asset.toString(),
+      finalLedger, faultHits, runs, txHashes, events, payments };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -119,7 +126,7 @@ if (args[0] === "scan") {
   requireTestnet((await root.json()).network_passphrase);
 
   step = "Preparing the local proxy";
-  const config = { rpc: server, horizon, ...await proxyCertificate() };
+  const config = { rpc: server, horizon, assetCode: opts.asset, ...await proxyCertificate() };
   await mkdir(".algol", { recursive: true });
   let code = 0;
   for (const fault of opts.selected) {

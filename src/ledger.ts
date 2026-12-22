@@ -36,7 +36,7 @@ export async function resolveSubmission(server: rpc.Server, sub: Submission, sta
 
 export async function inspect(
   server: rpc.Server,
-  { payer, recipient, payerKey, before }: Accounts,
+  { payer, recipient, payerKey, before, asset }: Accounts,
   submissions: Iterable<Submission>,
   timeout: number,
 ) {
@@ -63,16 +63,17 @@ export async function inspect(
       if (extractBaseAddress(tx.source) === source) landed++;
       if (result.status === "FAILED") continue;
       for (const op of tx.operations) {
-        if (extractBaseAddress(op.source ?? tx.source) !== source) continue;
-        if (op.type === "bumpSequence" || op.type === "invokeHostFunction") {
+        const fromPayer = extractBaseAddress(op.source ?? tx.source) === source;
+        if (fromPayer && (op.type === "bumpSequence" || op.type === "invokeHostFunction")) {
           problem = `Run the trial with classic payments only; ${op.type} is unsupported.`;
         }
         if (!("destination" in op) || extractBaseAddress(op.destination) !== recipient) continue;
-        if (op.type === "payment" && op.asset.isNative() && op.amount === amount) {
+        if (fromPayer && op.type === "payment" && op.asset.equals(asset) && op.amount === amount) {
           const at = new Date(result.createdAt * 1_000).toISOString().replace(".000Z", "Z");
           payments.push({ hash, ledger: result.ledger, at });
         } else {
-          problem = `Check the transfer type, asset and amount; expected a payment of ${amount} XLM.`;
+          problem = `Expected a payment from the payer of ${amount} ${asset.code}.`
+            + (asset.isNative() ? "" : " Use STELLAR_ASSET_ISSUER for the test asset.");
         }
       }
     }
