@@ -87,7 +87,7 @@ sequenceDiagram
 
 An app can pass `drop-send` by saving the hash in its error handler. A crash gives that handler no chance to run. Save the signed transaction **before** sending it so the next run can [reuse it](#fix-a-double-payment).
 
-By default Algol runs all five trials in order, with fresh accounts for each. Use `--fault NAME` to choose one or repeat it to select several. `--rpc` and `--horizon` select the upstream servers. Algol checks that both are on Testnet and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
+By default Algol runs all five trials in order, with fresh accounts for each. With our examples that takes two to three minutes. Use `--fault NAME` to choose one or repeat it to select several. `--rpc` and `--horizon` select the upstream servers. Algol checks that both are on Testnet and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
 
 ## Test your own app
 
