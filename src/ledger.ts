@@ -6,7 +6,7 @@ export const amount = "10.0000000";
 export type Submission = {
   hash: string;
   maxTime: number;
-  accepted: boolean;
+  needsLookup: boolean;
   receipt?: rpc.Api.GetTransactionResponse;
 };
 
@@ -47,7 +47,7 @@ export async function inspect(
   const deadline = Date.now() + timeout;
   try {
     for (const sub of submissions) {
-      if (!sub.accepted) continue;
+      if (!sub.needsLookup) continue;
       const result = await resolveSubmission(server, sub, before.ledger, deadline);
       if (!result) {
         problem = `Check ${sub.hash} again; its outcome is still unknown.`;

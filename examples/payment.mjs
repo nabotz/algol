@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Asset, BASE_FEE, Keypair, Operation, TransactionBuilder, rpc } from "@stellar/stellar-sdk";
 
 const env = process.env;
-export const server = new rpc.Server(env.STELLAR_RPC_URL, { allowHttp: true });
+export const server = new rpc.Server(env.STELLAR_RPC_URL);
 
 export async function build() {
   const payer = Keypair.fromSecret(env.STELLAR_SECRET);
