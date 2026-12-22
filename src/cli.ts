@@ -8,7 +8,7 @@ import { proxyCertificate } from "./certificate.js";
 import { amount, inspect } from "./ledger.js";
 import { startProxy, type ProxyConfig } from "./proxy.js";
 import { redact, run } from "./run.js";
-import { exitCodes, faults, judge, type Fault } from "./verdict.js";
+import { exitCodes, faults, judge, type Fault, type Run } from "./verdict.js";
 
 function options(args: string[]) {
   const separator = args.indexOf("--");
@@ -62,19 +62,26 @@ async function trial(config: ProxyConfig & { bundle: string }, fault: Fault, com
       STELLAR_AMOUNT: amount,
       STATE_DIR: state,
     };
-    const runs = [];
+    const runs: Run[] = [];
+    async function attempt() {
+      proxy.startRun();
+      const result = await run(command, env, timeout);
+      proxy.endRun(result);
+      runs.push(result);
+      return result;
+    }
     try {
-      const first = await run(command, env, timeout);
-      runs.push(first);
+      const first = await attempt();
       await proxy.disarm();
-      if (first.exitCode !== null && first.exitCode !== 0) runs.push(await run(command, env, timeout));
+      if (first.exitCode !== null && first.exitCode !== 0) await attempt();
     } finally {
       await proxy.close();
     }
-    const { paid, txHashes, finalLedger, problem } = await inspect(config.rpc, accounts, proxy.submissions.values(), timeout);
+    const { paid, txHashes, finalLedger, problem, payments } = await inspect(config.rpc, accounts, proxy.submissions.values(), timeout);
     const { faultHits } = proxy.evidence;
     const decision = judge({ fault, runs, faultHits, paid, problem: proxy.evidence.problem ?? problem });
-    return { fault, ...decision, expected: 1, paid, payer, recipient, amount, finalLedger, faultHits, runs, txHashes };
+    const events = [...proxy.events.values()];
+    return { fault, ...decision, expected: 1, paid, payer, recipient, amount, finalLedger, faultHits, runs, txHashes, events, payments };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

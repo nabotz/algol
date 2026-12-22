@@ -3,6 +3,7 @@ import { extractBaseAddress, FeeBumpTransaction, Networks, rpc, TransactionBuild
 import { snapshot, type Accounts } from "./accounts.js";
 
 export const amount = "10.0000000";
+export type Payment = { hash: string; ledger: number; at: string };
 export type Submission = {
   hash: string;
   maxTime: number;
@@ -40,7 +41,7 @@ export async function inspect(
   timeout: number,
 ) {
   const source = payer.publicKey();
-  const txHashes: string[] = [];
+  const payments: Payment[] = [];
   let finalLedger = before.ledger;
   let landed = 0n;
   let problem: string | undefined;
@@ -68,7 +69,8 @@ export async function inspect(
         }
         if (!("destination" in op) || extractBaseAddress(op.destination) !== recipient) continue;
         if (op.type === "payment" && op.asset.isNative() && op.amount === amount) {
-          txHashes.push(hash);
+          const at = new Date(result.createdAt * 1_000).toISOString().replace(".000Z", "Z");
+          payments.push({ hash, ledger: result.ledger, at });
         } else {
           problem = `Check the transfer type, asset and amount; expected a payment of ${amount} XLM.`;
         }
@@ -82,5 +84,5 @@ export async function inspect(
   } catch {
     problem = "RPC could not verify the ledger evidence; check the transactions before retrying.";
   }
-  return { paid: txHashes.length, txHashes, finalLedger, problem };
+  return { paid: payments.length, txHashes: payments.map((p) => p.hash), payments, finalLedger, problem };
 }
