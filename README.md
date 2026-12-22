@@ -168,7 +168,7 @@ Compare the hashes with your payout records. History doesn't tell you whether bo
 
 ## Run it in CI
 
-Save this as `.github/workflows/payout.yml` in **your app's repository**. It assumes an npm lockfile and a runner with Git read access to Algol. Replace `node pay.mjs` with your command. A double payment fails the job, but you still get the report.
+Save this as `.github/workflows/payout.yml` in **your app's repository**. It assumes an npm lockfile. Replace `node pay.mjs` with your command. A double payment fails the job, but you still get the report.
 
 ```yaml
 name: Payout
