@@ -10,26 +10,27 @@ Algol tests what your Stellar payout code does when a reply gets lost. It runs y
 
 A payroll app sends Ana 10 XLM. Stellar records the payment, but the reply gets lost. The app says “failed”. Someone presses Retry. The app builds a new transaction and Ana gets another 10 XLM.
 
-Submitting a transaction and learning its result are separate steps. A lost reply doesn't undo the payment. To Stellar, the new transaction is a separate payment.
+Submitting a transaction and learning its result are separate steps. Losing the reply doesn't undo the first payment. The new transaction pays Ana again.
+
+Ordinary tests rarely catch this because replies almost always arrive. Even after the retry, the app's records show one successful payment. The ledger shows two.
+
+Test any server that retries payments after an error, whether it handles payroll, withdrawals, refunds, rewards or other payouts.
 
 ## What you get
 
-- `algol test` — interrupt a payment and compare the app's answer with the ledger.
-- `algol test --report FILE` — save a standalone HTML timeline with links to the transactions.
-- `algol scan` — look for repeats in an account's outgoing payments without running the app.
+- [`algol test`](#test-your-own-app) — interrupt a payment and compare your app's answer with the ledger.
+- [`algol test --report FILE`](#quick-start) — save an HTML timeline with links to the transactions.
+- [`algol scan`](#scan-an-address) — look for repeated payments without running the app.
 
 ## Quick start
 
-You'll need Git, Node.js 22.12 or later, npm and access to Testnet. No wallet or keys: Algol creates throwaway accounts and funds them with Friendbot.
+You'll need Git, Node.js 22.12 or later, npm and access to Testnet. Algol funds throwaway accounts with Friendbot. You don't need a wallet or keys.
+
+`npm ci` builds the `algol` command at `dist/cli.js`:
 
 ```sh
 git clone https://github.com/nabotz/algol.git
 cd algol
-```
-
-If you're following a pull request, switch to its branch now. `npm ci` builds the CLI.
-
-```sh
 npm ci
 node dist/cli.js test --fault drop-send --report .algol/report.html -- node examples/naive.mjs
 ```
@@ -83,11 +84,11 @@ sequenceDiagram
 | `drop-send` | The transaction reaches the ledger but the connection breaks before the reply arrives. |
 | `hide-status` | The result isn't visible yet. Lookups return `NOT_FOUND` or Horizon `404`. A synchronous Horizon submission times out with `504`. |
 
-Omit `--fault` to run all four, or repeat it to select several. Each trial gets fresh accounts. `--rpc` and `--horizon` choose upstream Testnet servers. Algol checks both networks and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
+Omit `--fault` to run all four, or repeat it to select several. Each trial gets fresh accounts. `--rpc` and `--horizon` select the upstream servers. Algol checks that both are on Testnet and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
 
 ## Test your own app
 
-Replace `node examples/safe.mjs` after `--` with your payout command. Start with `--fault none`, then try `--fault drop-send`. Read the signing key and server addresses from the environment. Send all submissions and lookups through the supplied URLs.
+**Script.** Test one payout, not a whole payroll run. Read these environment variables instead of using your usual wallet and servers. Route every submission and lookup through the proxy.
 
 | Variable | What the command receives |
 | --- | --- |
@@ -99,15 +100,23 @@ Replace `node examples/safe.mjs` after `--` with your payout command. Start with
 | `STELLAR_AMOUNT` | Amount in XLM |
 | `STATE_DIR` | Empty directory shared with the retry, deleted after the trial |
 
-**Script.** Pay once. Exit `0` for “paid” and nonzero for “failed”. Only a nonzero exit triggers a retry, once, without the fault. `--timeout` limits each run in seconds (default `120`).
+Exit `0` for “paid” or nonzero for “failed”. Only on failure does Algol retry the command once without the fault. `--timeout` limits each run in seconds (default `120`).
 
-**Scheduled job.** The [test command](examples/cron/test.mjs) starts a [server](examples/cron/server.mjs), queues a payment on the first run only, calls `/cron` once and exits `0` only if the server says it paid. This example deliberately requeues an unconfirmed payment and builds a new transaction on the next run:
+Run these commands **from your project's root** with your app's dependencies installed. Replace `node pay.mjs` after `--` with your command. Skip `git clone` if you already have Algol at `../algol`.
 
 ```sh
-node dist/cli.js test --fault drop-send -- node examples/cron/test.mjs
+git clone https://github.com/nabotz/algol.git ../algol
+npm ci --prefix ../algol
+node ../algol/dist/cli.js test --report report.html -- node pay.mjs
 ```
 
-To run from another project, run `npm pack` in this clone and install the tarball as a dev dependency in your project. Use `npx algol` there instead of `node dist/cli.js`.
+Open `report.html` in your project. Check the `none` trial first: can your script pay without a fault?
+
+**Scheduled job.** Run one tick of the scheduler. This [test command](examples/cron/test.mjs) starts a [server](examples/cron/server.mjs) and queues a payment on the first run only. It calls `/cron` once per run and exits `0` only if the server says it paid. Try it from the same folder to see why requeuing the payment with a new transaction is risky:
+
+```sh
+node ../algol/dist/cli.js test --fault drop-send -- node ../algol/examples/cron/test.mjs
+```
 
 ## Read the result
 
@@ -135,13 +144,22 @@ Algol returns the highest exit code across trials. Setup errors exit `2`. Add `-
 
 ## Scan an address
 
-Scan the payer from the [double payment](#evidence). Specify Testnet explicitly: unlike `test`, `scan` defaults to public Horizon.
+From the Algol folder, scan the payer from the [double payment](#evidence). Specify Testnet explicitly: unlike `test`, `scan` defaults to public Horizon.
 
 ```sh
 node dist/cli.js scan GCP6VVV6JMACXBYCC2GBDWS2BTFRUBPRZW7VLP4Z2Z5ODJL3AMBR4MQ4 --horizon https://horizon-testnet.stellar.org --limit 1000
 ```
 
-This scan flagged two 10 XLM payments five seconds apart as `POSSIBLE`. Algol compares successful outgoing payments across transactions. The recipient, asset, amount and memo must match.
+```text
+...
+1 finding. A finding is a reason to look, not proof of a double payment.
+POSSIBLE: 10.0000000 XLM to GAEZ3NMV...H366T4CFQ, memo none
+  Extra: 10.0000000 XLM. Longest gap: 5s. Compare:
+  2026-12-22T12:48:37Z  18348422...475f2d1f
+  2026-12-22T12:48:42Z  3f6723e6...1c151a5c
+```
+
+Algol compares successful outgoing payments across transactions. The recipient, asset, amount and memo must match.
 
 - `LIKELY`: a memo that looks like a unique payment reference was reused within 24 hours for the same payout or batch.
 - `POSSIBLE`: a non-routine repeat within five minutes, even without a memo.
@@ -150,7 +168,7 @@ Compare the hashes with your payout records. History doesn't tell you whether bo
 
 ## Run it in CI
 
-Save this as `.github/workflows/payout.yml` in this clone. Replace `node examples/safe.mjs` with your command. A double payment fails the job, but you still get the report.
+Save this as `.github/workflows/payout.yml` in **your app's repository**. It assumes an npm lockfile and a runner with Git read access to Algol. Replace `node pay.mjs` with your command. A double payment fails the job, but you still get the report.
 
 ```yaml
 name: Payout
@@ -167,7 +185,9 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: node dist/cli.js test --report report.html -- node examples/safe.mjs
+      - run: git clone https://github.com/nabotz/algol.git ../algol
+      - run: npm ci --prefix ../algol
+      - run: node ../algol/dist/cli.js test --report report.html -- node pay.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -181,16 +201,18 @@ Schedule a run too. A network upgrade can change what an old SDK can read. On Te
 
 - `algol test` runs on Testnet only. It expects one classic XLM payment per command, not other assets or smart contract payments. It retries at most once.
 - Only Node.js trusts the proxy's temporary certificate automatically via `NODE_EXTRA_CA_CERTS`. For other runtimes, configure the client to trust that file.
-- A pass covers only the scenarios you ran. Even all four are not an audit.
+- A pass covers only the trials you ran. Passing all four isn't an audit.
 
 ## Evidence
 
-Both examples lost the reply under `drop-send`. Compare the recipients and amounts on Stellar Expert:
+Both examples lost the reply under `drop-send`. Compare the recipients and amounts on Stellar Expert.
 
 | Example | Result | Testnet transactions |
 | --- | --- | --- |
 | Naive | `DOUBLE_PAID` | [Original](https://stellar.expert/explorer/testnet/tx/18348422743f2f5497ad4804f24105e5e019ce1f0172b0866c069b31475f2d1f) and [retry](https://stellar.expert/explorer/testnet/tx/3f6723e6823b9ba6d4735ba57c5f0fc0645b80aad1819b3d48e19c0c1c151a5c) |
 | Safe | `PASS` | [Original only](https://stellar.expert/explorer/testnet/tx/eee3f73515773f4679c3a3a23c0e0bfda99328b9d356e093db69aa27fdc5f291) |
+
+[Stellar resets Testnet](https://developers.stellar.org/docs/networks#testnet-and-futurenet-data-reset) a few times a year. After a reset, these links and the [scan address](#scan-an-address) stop working. For a fresh address, rerun the naive example with `--json` before `--` and use the trial's `payer`.
 
 ## Development
 
