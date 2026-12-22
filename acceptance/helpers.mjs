@@ -43,7 +43,7 @@ export async function runTrial(fault, command, { env, options = [] } = {}) {
 export async function assertLedgerAgrees(trial) {
   const transfers = await transfersOnLedger(trial);
   for (const { asset, amount } of transfers) {
-    assert.equal(asset, "native");
+    assert.equal(asset, trial.asset ?? "XLM");
     assert.equal(amount, trial.amount);
   }
   assert.deepEqual([...trial.txHashes].sort(), transfers.map((t) => t.hash).sort(), "Horizon disagrees with Algol");

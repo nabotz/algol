@@ -23,5 +23,5 @@ export async function transfersOnLedger({ payer, recipient, finalLedger }) {
   const page = await read(`/accounts/${recipient}/payments?limit=200&order=asc`, deadline);
   return page._embedded.records
     .filter((r) => r.type === "payment" && r.from === payer && r.to === recipient && r.transaction_successful)
-    .map((r) => ({ hash: r.transaction_hash, asset: r.asset_type, amount: r.amount }));
+    .map((r) => ({ hash: r.transaction_hash, asset: r.asset_type === "native" ? "XLM" : `${r.asset_code}:${r.asset_issuer}`, amount: r.amount }));
 }
