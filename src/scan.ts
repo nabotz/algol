@@ -199,19 +199,27 @@ export async function scan(args: string[]) {
   const from = payments[0]?.at ?? null;
   const to = payments.at(-1)?.at ?? null;
   const findings = findRepeats(payments);
+  // All LIKELY findings precede the POSSIBLE ones, which are newest first.
+  const likelyCount = findings.findLastIndex((f) => f.level === "LIKELY") + 1;
+  const noisy = findings.length - likelyCount > 5;
   if (values.json) {
-    print(JSON.stringify({ version: 1, network, address, checked: payments.length, from, to, reachedEnd, findings }));
+    print(JSON.stringify({ version: 1, network, address, checked: payments.length, from, to, reachedEnd, noisy, findings }));
   } else {
     print(`${address} on ${network}`);
-    print(`Checked ${payments.length} outgoing payments${from ? ` from ${from} to ${to}` : ""}.`);
+    print(`Checked ${payments.length} outgoing payment${payments.length === 1 ? "" : "s"}${from ? ` from ${from} to ${to}` : ""}.`);
     print(reachedEnd ? "No older records available on this server; its history may be limited."
       : "Older records left unread. The oldest transaction read was excluded in case it was cut short.");
-    print(`${findings.length} findings. A finding is a reason to look, not proof of a double payment.`);
-    for (const f of findings) {
+    print(`${findings.length} finding${findings.length === 1 ? "" : "s"}. A finding is a reason to look, not proof of a double payment.`);
+    if (noisy) print("Noisy account: repeats can be normal for bots sending dust, but they can also signal repeated payout errors.");
+    const shown = Math.min(findings.length, likelyCount + 10);
+    for (let i = 0; i < shown; i++) {
+      const f = findings[i];
       print(`${f.level}: ${f.amount} ${f.asset} to ${f.recipient}, memo ${f.memo ?? "none"}`);
       print(`  Extra: ${f.extra} ${f.asset}. Longest gap: ${f.gapSeconds}s. Compare:`);
       for (const { hash, at } of f.payments) print(`  ${at}  ${hash}`);
     }
+    const omitted = findings.length - shown;
+    if (omitted) print(`Omitted ${omitted} older POSSIBLE finding${omitted === 1 ? "" : "s"}. Use --json to see all findings.`);
   }
   return findings.length ? 1 : 0;
 }

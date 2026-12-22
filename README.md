@@ -37,6 +37,8 @@ Use `STELLAR_RPC_URL` for `new rpc.Server(...)` and `STELLAR_HORIZON_URL` for `n
 
 Compare the listed transaction hashes with your payout records. `LIKELY` flags repeats with a payment reference within 24 hours; `POSSIBLE` flags non-routine repeats within five minutes. Neither proves a mistake: history cannot tell you whether both payments were intended. Only successful outgoing `payment` operations are compared. Horizon retains limited history, and when the limit leaves older records unread, Algol omits the oldest transaction it read because the batch may be partial.
 
+More than five `POSSIBLE` findings set `noisy` to `true`; the text shows every `LIKELY` finding and up to ten of the newest `POSSIBLE` findings, while `--json` includes them all.
+
 Exit codes: `0` no findings, `1` findings to review, `2` could not scan.
 
 ## Related work
