@@ -10,28 +10,31 @@ Algol tests what your Stellar payout code does when a reply gets lost or the app
 
 A payroll app sends Ana 10 XLM. Stellar records the payment, but the reply gets lost. The app says “failed”. Someone presses Retry. The app builds a new transaction and Ana gets another 10 XLM.
 
-Submitting a transaction and learning its result are separate steps. Losing the reply doesn't undo the first payment. The new transaction pays Ana again.
+Ordinary tests rarely catch this because replies almost always arrive. After the retry, the app's records show one successful payment. The ledger shows two.
 
-Ordinary tests rarely catch this because replies almost always arrive. Even after the retry, the app's records show one successful payment. The ledger shows two.
-
-Test any server that retries payments after an error, whether it handles payroll, withdrawals, refunds, rewards or other payouts.
+Even careful teams face this risk: in September 2026, the Stellar Disbursement Platform [fixed a retry that could pay twice after a timeout](https://github.com/stellar/stellar-disbursement-platform-backend/pull/1208).
 
 ## What you get
 
 - [`algol test`](#test-your-own-app) — interrupt a payment and compare your app's answer with the ledger.
-- [`algol test --report FILE`](#quick-start) — save an HTML timeline with links to the transactions.
+- [`algol test --report FILE`](#how-to-run) — save an HTML timeline with links to the transactions.
 - [`algol scan`](#scan-an-address) — look for repeated payments without running the app.
 
-## Quick start
+## How to run
 
-You'll need Git, Node.js 22.12 or later, npm and access to Testnet. Algol funds throwaway accounts with Friendbot. You don't need a wallet or keys.
-
-`npm ci` builds the `algol` command at `dist/cli.js`:
+You need Git, Node.js 22.12 or later, npm and access to Stellar Testnet.
 
 ```sh
 git clone https://github.com/nabotz/algol.git
 cd algol
 npm ci
+```
+
+`npm ci` builds Algol. You don't need to set any environment variables or supply keys. Algol creates throwaway accounts and funds them with Friendbot.
+
+Run the demo to simulate a lost reply:
+
+```sh
 node dist/cli.js test --fault drop-send --report .algol/report.html -- node examples/naive.mjs
 ```
 
@@ -40,7 +43,9 @@ Could not confirm the payment.
 drop-send: DOUBLE_PAID (2/1) — Multiple payments landed; reuse the signed transaction on retry.
 ```
 
-Exit `1` is expected. Open `.algol/report.html` in a browser. The [naive script](examples/naive.mjs) built a new transaction on retry. Try the same fault with a script that remembers the original:
+Exit `1` is expected. Open `.algol/report.html` in a browser to see both payments. The [naive script](examples/naive.mjs) built a new transaction on retry.
+
+Try the same fault with the [safe script](examples/safe.mjs), which saves the signed transaction before sending it:
 
 ```sh
 node dist/cli.js test --fault drop-send --report .algol/safe.html -- node examples/safe.mjs
@@ -85,7 +90,19 @@ sequenceDiagram
 | `hide-status` | The result isn't visible yet. Lookups return `NOT_FOUND` or Horizon `404`. A synchronous Horizon submission times out with `504`. |
 | `crash` | A deploy, out-of-memory kill or power cut interrupts the app. As soon as Stellar accepts a submission, Algol stops the command and its children without replying, then waits for the ledger before restarting. |
 
-An app can pass `drop-send` by saving the hash in its error handler. A crash gives that handler no chance to run. Save the signed transaction **before** sending it so the next run can [reuse it](#fix-a-double-payment).
+[The late script](examples/late.mjs) saves the signed transaction in its error handler. Under `drop-send` the handler runs. Under `crash` it never gets the chance. Try both with test USDC:
+
+```sh
+node dist/cli.js test --asset USDC --fault drop-send --fault crash -- node examples/late.mjs
+```
+
+```text
+Could not confirm the payment; retry with the saved transaction.
+drop-send: PASS (1/1) — The app reported success and exactly one payment landed.
+crash: DOUBLE_PAID (2/1) — Multiple payments landed; save the signed transaction before sending it and reuse it after a restart.
+```
+
+With nothing saved, the restarted app builds a new transaction and pays again. Save the signed transaction **before** sending it so the next run can [reuse it](#fix-a-double-payment).
 
 By default Algol runs all five trials in order, with fresh accounts for each. With our examples that takes two to three minutes. Use `--fault NAME` to choose one or repeat it to select several. `--rpc` and `--horizon` select the upstream servers. Algol checks that both are on Testnet and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
 
@@ -226,12 +243,13 @@ Schedule a run too. A network upgrade can change what an old SDK can read. On Te
 
 ## Evidence
 
-Both examples lost the reply under `drop-send`. Compare the recipients and amounts on Stellar Expert.
+Compare the recipients and amounts on Stellar Expert.
 
 | Example | Result | Testnet transactions |
 | --- | --- | --- |
-| Naive | `DOUBLE_PAID` | [Original](https://stellar.expert/explorer/testnet/tx/18348422743f2f5497ad4804f24105e5e019ce1f0172b0866c069b31475f2d1f) and [retry](https://stellar.expert/explorer/testnet/tx/3f6723e6823b9ba6d4735ba57c5f0fc0645b80aad1819b3d48e19c0c1c151a5c) |
-| Safe | `PASS` | [Original only](https://stellar.expert/explorer/testnet/tx/eee3f73515773f4679c3a3a23c0e0bfda99328b9d356e093db69aa27fdc5f291) |
+| Naive, XLM, `drop-send` | `DOUBLE_PAID` | [Original](https://stellar.expert/explorer/testnet/tx/18348422743f2f5497ad4804f24105e5e019ce1f0172b0866c069b31475f2d1f) and [retry](https://stellar.expert/explorer/testnet/tx/3f6723e6823b9ba6d4735ba57c5f0fc0645b80aad1819b3d48e19c0c1c151a5c) |
+| Safe, XLM, `drop-send` | `PASS` | [Original only](https://stellar.expert/explorer/testnet/tx/eee3f73515773f4679c3a3a23c0e0bfda99328b9d356e093db69aa27fdc5f291) |
+| Late, test USDC, `crash` | `DOUBLE_PAID` | [Original](https://stellar.expert/explorer/testnet/tx/53b64019e907457534a38bc16b79ffd9d255971404371c5ec71e1cebcc32f361) and [retry](https://stellar.expert/explorer/testnet/tx/bd6f6026d94f4ae04753b69d62c97b77d27be1afa01b48804ccd8da6b34feb83) |
 
 [Stellar resets Testnet](https://developers.stellar.org/docs/networks#testnet-and-futurenet-data-reset) a few times a year. After a reset, these links and the [scan address](#scan-an-address) stop working. For a fresh address, rerun the naive example with `--json` before `--` and use the trial's `payer`.
 
