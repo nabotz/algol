@@ -8,9 +8,9 @@ export const LIVE = { timeout: 300_000 };
 export const PUBLIC = "Public Global Stellar Network ; September 2015";
 const SECRET = /\bS[A-Z2-7]{55}\b/;
 
-export function algol(args, env = {}) {
+export function algol(args, env = {}, cli = "dist/cli.js") {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["dist/cli.js", ...args], {
+    const child = spawn(process.execPath, [cli, ...args], {
       env: { ...process.env, ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
