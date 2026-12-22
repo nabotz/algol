@@ -14,9 +14,12 @@ function stopTree(child: ChildProcess) {
   if (!pid) return false;
   if (process.platform === "win32") {
     if (child.exitCode !== null || child.signalCode !== null) return false;
-    return spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore", windowsHide: true, timeout: 1_000,
-    }).status === 0;
+    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      stdio: "ignore", windowsHide: true, timeout: 5_000,
+    });
+    // A wrapper can exit as its children die, leaving taskkill with a nonzero status.
+    // The command's exit, not taskkill's, tells us whether it stopped.
+    return true;
   }
   try {
     return process.kill(-pid, "SIGKILL");
@@ -76,7 +79,7 @@ export async function run(
     return { exitCode: signal ? null : code, timedOut: false };
   } catch {
     if (!deadline.aborted) return { exitCode: null, timedOut: false };
-    if (!stopping) stopTree(child);
+    stopTree(child);
     detach();
     return { exitCode: null, timedOut: true };
   }
