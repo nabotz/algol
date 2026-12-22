@@ -1,4 +1,4 @@
-// Acceptance tests for task 006. Workers must not edit this folder.
+// Acceptance tests for tasks 006 and 010. Workers must not edit this folder.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import { account, payment, startHorizon } from "./fake-horizon.mjs";
-import { LIVE, algol, runTrial } from "./helpers.mjs";
+import { LIVE, algol, assertLedgerAgrees, runTrial } from "./helpers.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "algol-package-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
@@ -74,6 +74,53 @@ describe("README", () => {
   });
 });
 
+test("the README says who it is for and how to run it", () => {
+  assert.match(readme, /^\*\*Who it's for:\*\* /m);
+  const [, section] = /^## How to run\n([\s\S]*?)^## /m.exec(readme) ?? assert.fail("there is no section called How to run");
+  const [setup, demo] = [...section.matchAll(/```sh\n([\s\S]*?)```/g)].map(([, text]) => text.trim().split("\n"));
+  assert.deepEqual(setup, ["git clone https://github.com/nabotz/algol.git", "cd algol", "npm ci"]);
+  assert.equal(demo.length, 1, "the demo must be one command in a block of its own");
+  assert.match(section, /environment variable/i);
+  assert.doesNotMatch(readme, /quick start/i);
+});
+
+describe("commands print the verdicts that the README shows", { concurrency: 3 }, () => {
+  const verdicts = (text) => text.split("\n").filter((line) => /^[\w-]+: [A-Z_]+ \(/.test(line));
+  const samples = [...readme.matchAll(/```sh\n([^\n]+)\n```\s+```text\n([\s\S]*?)```/g)]
+    .map(([, command, output]) => ({ command, expected: verdicts(output) }))
+    .filter(({ expected }) => expected.length);
+  test("for all three examples", () => {
+    for (const name of ["naive", "safe", "late"]) {
+      assert.ok(samples.some(({ command }) => command.endsWith(` -- node examples/${name}.mjs`)), `${name}.mjs has no command with its output`);
+    }
+  });
+  for (const { command, expected } of samples) {
+    test(command, LIVE, async () => {
+      const [node, cli, ...args] = command.split(" ");
+      assert.deepEqual([node, cli], ["node", "dist/cli.js"]);
+      const { code, stdout } = await algol(args);
+      assert.deepEqual(verdicts(stdout), expected);
+      assert.equal(code, expected.every((line) => line.includes(": PASS (")) ? 0 : 1);
+    });
+  }
+});
+
+describe("the late example", { concurrency: 3 }, () => {
+  // Its only mistake is when it saves, so it passes as long as its error handler can run.
+  const env = { POLL_SECONDS: "15" };
+  for (const fault of ["none", "drop-before", "drop-send", "hide-status"]) {
+    test(`pays once under ${fault}`, LIVE, async () => {
+      const { code, trial } = await runTrial(fault, ["node", "examples/late.mjs"], { env });
+      assert.deepEqual([trial.verdict, trial.paid, code], ["PASS", 1, 0], trial.reason);
+    });
+  }
+  test("pays twice in a token when it crashes", LIVE, async () => {
+    const { code, trial } = await runTrial("crash", ["node", "examples/late.mjs"], { env, options: ["--asset", "USDC"] });
+    assert.deepEqual([trial.verdict, trial.paid, code], ["DOUBLE_PAID", 2, 1], trial.reason);
+    await assertLedgerAgrees(trial);
+  });
+});
+
 test("the safe example stands on its own", () => {
   const source = readFileSync("examples/safe.mjs", "utf8");
   assert.doesNotMatch(source, /\bdist\//);
@@ -119,4 +166,5 @@ test("CI runs on three systems with read-only rights", () => {
   }
   assert.doesNotMatch(workflow, /pull_request_target|secrets\./);
   assert.match(workflow, /push:\s+branches: \[main\]/, "a push to a pull request would run everything twice");
+  assert.doesNotMatch(workflow, /^\s+needs:/m, "a missing macOS machine would skip the Testnet job");
 });
