@@ -2,6 +2,7 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { spawn } from "cross-spawn";
+import type { TrialControl } from "./proxy.js";
 import type { Run } from "./verdict.js";
 
 export function redact(line: string) {
@@ -10,22 +11,28 @@ export function redact(line: string) {
 
 function stopTree(child: ChildProcess) {
   const { pid } = child;
-  if (!pid) return;
+  if (!pid) return false;
   if (process.platform === "win32") {
-    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (child.exitCode !== null || child.signalCode !== null) return false;
     spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore", windowsHide: true, timeout: 1_000,
+      stdio: "ignore", windowsHide: true, timeout: 5_000,
     });
-  } else {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-    }
+    // A wrapper can exit as its children die, leaving taskkill with a nonzero status.
+    // The command's exit, not taskkill's, tells us whether it stopped.
+    return true;
+  }
+  try {
+    return process.kill(-pid, "SIGKILL");
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "ESRCH" && code !== "EPERM") throw error;
+    return false;
   }
 }
 
-export async function run([command, ...args]: string[], env: NodeJS.ProcessEnv, timeout: number): Promise<Run> {
+export async function run(
+  [command, ...args]: string[], env: NodeJS.ProcessEnv, timeout: number, start?: TrialControl["startRun"],
+): Promise<Run> {
   let child;
   try {
     child = spawn(command, args, {
@@ -35,6 +42,7 @@ export async function run([command, ...args]: string[], env: NodeJS.ProcessEnv, 
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch {
+    start?.();
     return { exitCode: null, timedOut: false };
   }
   // Redact whole lines, even when a key spans two output chunks.
@@ -42,19 +50,53 @@ export async function run([command, ...args]: string[], env: NodeJS.ProcessEnv, 
     createInterface({ input }).on("line", (line) => console.error(redact(line)));
   }
   const deadline = AbortSignal.timeout(timeout);
-  child.once("exit", (_, signal) => {
-    if (signal && !deadline.aborted) stopTree(child);
+  let stopping = false;
+  start?.(() => {
+    // The command may already have exited while its output is still open.
+    if (child.exitCode !== null || child.signalCode !== null || deadline.aborted) return false;
+    stopping = stopTree(child);
+    return stopping;
   });
-  try {
-    const [code, signal] = await once(child, "close", { signal: deadline });
-    return { exitCode: signal ? null : code, timedOut: false };
-  } catch {
-    if (!deadline.aborted) return { exitCode: null, timedOut: false };
-    stopTree(child);
+
+  const detach = () => {
     // A detached descendant may keep the pipes open after the command exits.
     child.stdout.destroy();
     child.stderr.destroy();
     child.unref();
+  };
+
+  try {
+    // Subscribe to both up front: close can follow exit in the same tick.
+    const closed = once(child, "close", { signal: deadline });
+    const [code, signal] = await Promise.race([once(child, "exit", { signal: deadline }), closed]);
+    if (stopping) {
+      detach();
+      // Windows and wrappers can report a nonzero exit instead of a signal.
+      return code === 0 ? { exitCode: 0, timedOut: false } : { exitCode: null, timedOut: false, killed: true };
+    }
+    if (signal) stopTree(child);
+    await closed;
+    return { exitCode: signal ? null : code, timedOut: false };
+  } catch {
+    if (!deadline.aborted) return { exitCode: null, timedOut: false };
+    stopTree(child);
+    detach();
     return { exitCode: null, timedOut: true };
+  }
+}
+
+export async function runApp(proxy: TrialControl, command: string[], env: NodeJS.ProcessEnv, timeout: number) {
+  async function attempt() {
+    const result = await run(command, env, timeout, proxy.startRun);
+    proxy.endRun(result);
+    return result;
+  }
+  try {
+    const first = await attempt();
+    await proxy.disarm();
+    if (first.killed || (first.exitCode !== null && first.exitCode !== 0)) return [first, await attempt()];
+    return [first];
+  } finally {
+    await proxy.close();
   }
 }

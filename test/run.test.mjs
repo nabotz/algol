@@ -4,6 +4,13 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { run } from "../dist/run.js";
 
+test("a Windows wrapper exiting during a stop request still counts as killed", { skip: process.platform !== "win32" }, async () => {
+  // Request the stop before Node observes the exit. It doesn't matter whether taskkill wins the race.
+  const command = ["cmd.exe", "/d", "/c", "exit", "7"];
+  const result = await run(command, process.env, 10_000, (stop) => stop());
+  assert.deepEqual(result, { exitCode: null, timedOut: false, killed: true });
+});
+
 test("a Windows .cmd wrapper forwards literal arguments", { skip: process.platform !== "win32" }, async (t) => {
   const dir = mkdtempSync(resolve("algol-cmd-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

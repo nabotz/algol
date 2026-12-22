@@ -12,10 +12,16 @@ type Observation =
   | { type: "run-started" }
   | ({ type: "run-ended" } & Run)
   | { type: "submitted" | "not-sent"; api: "rpc" | "horizon"; hash: string }
-  | { type: "reply-lost" | "status-hidden"; hash: string };
+  | { type: "reply-lost" | "status-hidden" | "app-killed"; hash: string };
 export type TrialEvent = Observation & { at: string; run: number; count?: number };
 
 export type ProxyConfig = { rpc: rpc.Server; horizon: URL; tls: ServerOptions };
+export type TrialControl = {
+  startRun(stop?: () => boolean): void;
+  endRun(result: Run): void;
+  disarm(): Promise<void>;
+  close(): Promise<void>;
+};
 
 async function post(url: URL, body: string, contentType: string, timeout: number) {
   const response = await fetch(url, {
@@ -31,6 +37,9 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
   const evidence = { faultHits: 0, problem: undefined as string | undefined };
   const events = new Map<string, TrialEvent>();
   let currentRun = 0;
+  let stopApp: (() => boolean) | undefined;
+  let timedOut = false;
+  let crash: { accepted: Set<Submission>; missing?: string } | undefined;
 
   function record(run: number, event: Observation) {
     const key = `${run}:${event.type}:${"hash" in event ? event.hash : ""}`;
@@ -39,11 +48,14 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
     else events.set(key, { at: new Date().toISOString(), run, ...event });
   }
 
-  function startRun() {
+  function startRun(stop?: () => boolean) {
+    stopApp = stop;
     record(++currentRun, { type: "run-started" });
   }
 
   function endRun(result: Run) {
+    stopApp = undefined;
+    timedOut = result.timedOut;
     record(currentRun, { type: "run-ended", ...result });
   }
 
@@ -103,7 +115,7 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
     if (!reply) {
       // The upstream may have received the transaction before the connection failed.
       if (sub) sub.needsLookup = true;
-      else evidence.problem = "The proxy lost an RPC reply; check the upstream server.";
+      else evidence.problem ??= "The proxy lost an RPC reply; check the upstream server.";
       res.destroy();
       return;
     }
@@ -113,8 +125,21 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
         : !horizonRefused(reply.status, reply.body);
       // A refusal on a retry must not erase another attempt at the same hash.
       if (pending) sub.needsLookup = true;
-      if (pending && (fault === "drop-send" || (fault === "hide-status" && sync))) {
+      if (pending && (fault === "crash" || fault === "drop-send" || (fault === "hide-status" && sync))) {
         const deadline = Date.now() + Math.min(timeout, 30_000);
+        if (fault === "crash") {
+          if (!crash) {
+            crash = { accepted: new Set() };
+            if (stopApp?.()) record(run, { type: "app-killed", hash: sub.hash });
+          }
+          // Never write or cut an accepted reply: even a socket error could run the app's catch block.
+          if (!crash.accepted.has(sub)) {
+            crash.accepted.add(sub);
+            const receipt = await resolveSubmission(rpc, sub, startLedger, deadline).catch(() => undefined);
+            if (!receipt || receipt.status === "NOT_FOUND" || Date.now() > deadline) crash.missing = sub.hash;
+          }
+          return;
+        }
         const receipt = await resolveSubmission(rpc, sub, startLedger, deadline);
         if (receipt && receipt.status !== "NOT_FOUND") {
           // The held reply is lost even if the client hung up while we waited.
@@ -144,7 +169,7 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
   function listener(api: "rpc" | "horizon") {
     return createServer(tls, (req, res) => {
       const work = forward(api, req, res).catch(() => {
-        evidence.problem = `The proxy could not observe a complete ${api} exchange; check the upstream server.`;
+        evidence.problem ??= `The proxy could not observe a complete ${api} exchange; check the upstream server.`;
         res.destroy();
       });
       active.add(work);
@@ -162,6 +187,11 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
 
   async function disarm() {
     while (active.size) await Promise.all(active);
+    if (fault === "crash" && crash) {
+      if (timedOut) evidence.problem = "The command did not stop in time after Stellar accepted the transaction.";
+      else if (crash.missing) evidence.problem = `Could not confirm that ${crash.missing} reached a ledger in time.`;
+      else evidence.faultHits = 1;
+    }
     fault = "none";
   }
 

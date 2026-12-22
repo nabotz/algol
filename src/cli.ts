@@ -9,9 +9,9 @@ import { AlgolError } from "./errors.js";
 import { amount, inspect } from "./ledger.js";
 import { startProxy, type ProxyConfig } from "./proxy.js";
 import { prepareReport, type ReportTrial, type SaveReport } from "./report.js";
-import { redact, run } from "./run.js";
+import { redact, runApp } from "./run.js";
 import { scan } from "./scan.js";
-import { faults, judge, trialExitCode, type Fault, type Run } from "./verdict.js";
+import { faults, judge, trialExitCode, type Fault } from "./verdict.js";
 
 function options(args: string[]) {
   const separator = args.indexOf("--");
@@ -73,21 +73,7 @@ async function trial(config: ProxyConfig & { bundle: string; assetCode: string }
       STELLAR_ASSET_ISSUER: asset.issuer,
       STATE_DIR: state,
     };
-    const runs: Run[] = [];
-    async function attempt() {
-      proxy.startRun();
-      const result = await run(command, env, timeout);
-      proxy.endRun(result);
-      runs.push(result);
-      return result;
-    }
-    try {
-      const first = await attempt();
-      await proxy.disarm();
-      if (first.exitCode !== null && first.exitCode !== 0) await attempt();
-    } finally {
-      await proxy.close();
-    }
+    const runs = await runApp(proxy, command, env, timeout);
     const { paid, txHashes, finalLedger, problem, payments } = await inspect(config.rpc, accounts, proxy.submissions.values(), timeout);
     const { faultHits } = proxy.evidence;
     const decision = judge({ fault, runs, faultHits, paid, problem: proxy.evidence.problem ?? problem });

@@ -69,7 +69,8 @@ function answer(run: Run) {
 
 function describe(event: TrialEvent, payments: Payment[]) {
   switch (event.type) {
-    case "run-started": return event.run === 1 ? "The app started." : "Algol retried the same command.";
+    case "run-started": return event.run === 1 ? "The app started." : "Algol started the app again with the same command.";
+    case "app-killed": return "Algol stopped the app as soon as Stellar accepted the transaction.";
     case "run-ended":
       if (event.exitCode === null) return event.timedOut ? "The app ran out of time." : "The app gave no answer.";
       return `The app reported “${answer(event).toLowerCase()}” (exit ${event.exitCode}).`;
@@ -103,6 +104,7 @@ const scenarios = {
   "drop-before": "Connection cut before sending",
   "drop-send": "Reply lost after submission",
   "hide-status": "Transaction status hidden",
+  crash: "Crash after submission",
 };
 
 function section(trial: ReportTrial, i: number) {

@@ -2,7 +2,7 @@
 
 **It looked like one payment. The ledger saw two.**
 
-Algol tests what your Stellar payout code does when a reply gets lost. It runs your command on Testnet, retries it if it reports failure, and checks how many times the recipient was paid.
+Algol tests what your Stellar payout code does when a reply gets lost or the app crashes. It runs your command on Testnet, retries it after a failure or a simulated crash, and checks how many times the recipient was paid.
 
 ![Algol report: the app said “Failed, then paid” after a lost reply. The ledger shows two payments totalling 20 XLM instead of 10.](docs/images/report.png)
 
@@ -83,8 +83,11 @@ sequenceDiagram
 | `drop-before` | The connection breaks before Stellar receives the submission. |
 | `drop-send` | The transaction reaches the ledger but the connection breaks before the reply arrives. |
 | `hide-status` | The result isn't visible yet. Lookups return `NOT_FOUND` or Horizon `404`. A synchronous Horizon submission times out with `504`. |
+| `crash` | A deploy, out-of-memory kill or power cut interrupts the app. As soon as Stellar accepts a submission, Algol stops the command and its children without replying, then waits for the ledger before restarting. |
 
-Omit `--fault` to run all four, or repeat it to select several. Each trial gets fresh accounts. `--rpc` and `--horizon` select the upstream servers. Algol checks that both are on Testnet and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
+An app can pass `drop-send` by saving the hash in its error handler. A crash gives that handler no chance to run. Save the signed transaction **before** sending it so the next run can [reuse it](#fix-a-double-payment).
+
+By default Algol runs all five trials in order, with fresh accounts for each. With our examples that takes two to three minutes. Use `--fault NAME` to choose one or repeat it to select several. `--rpc` and `--horizon` select the upstream servers. Algol checks that both are on Testnet and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
 
 ## Test your own app
 
@@ -102,7 +105,9 @@ Omit `--fault` to run all four, or repeat it to select several. Each trial gets 
 | `STELLAR_ASSET_ISSUER` | This trial's issuer account, absent for XLM |
 | `STATE_DIR` | Empty directory shared with the retry, deleted after the trial |
 
-Exit `0` for “paid” or nonzero for “failed”. Only on failure does Algol retry the command once without the fault. `--timeout` limits each run in seconds (default `120`).
+Exit `0` for “paid” (no retry) or nonzero for “failed”. After a failure or a deliberate stop under `crash`, Algol runs the same command once more without the fault.
+
+`--timeout` limits each run, not the whole trial. At the default of 120 seconds, two runs can take up to four minutes of command time. Allow extra time for account funding, token setup and ledger checks.
 
 Run these commands **from your project's root** with your app's dependencies installed. Replace `node pay.mjs` after `--` with your command. Skip `git clone` if you already have Algol at `../algol`.
 
@@ -114,10 +119,10 @@ node ../algol/dist/cli.js test --report report.html -- node pay.mjs
 
 Open `report.html` in your project. Check the `none` trial first: can your script pay without a fault?
 
-**Issued assets.** Use `--asset CODE` with 1 to 12 letters or digits. `XLM` and `native` mean native lumens in any letter case. For any other code, Algol creates a fresh issuer for each trial, sets up both trustlines and gives the payer 10,000 units.
+**Issued assets.** Use `--asset CODE` with 1 to 12 ASCII letters or digits. `XLM` and `native` mean native lumens in any letter case. For any other code, case matters: Algol creates a fresh issuer per trial and uses one extra transaction to set up both trustlines and give the payer 10,000 units. To test a crash with a token named `USDC`:
 
 ```sh
-node ../algol/dist/cli.js test --asset USDC -- node pay.mjs
+node ../algol/dist/cli.js test --asset USDC --fault crash -- node pay.mjs
 ```
 
 This is a test token, **not Circle's USDC**. A fixed issuer won't match. With `Asset` from `@stellar/stellar-sdk`, use the trial's configuration in your payment:
@@ -126,8 +131,6 @@ This is a test token, **not Circle's USDC**. A fixed issuer won't match. With `A
 const { STELLAR_ASSET_CODE: code, STELLAR_ASSET_ISSUER: issuer } = process.env;
 const asset = code === "XLM" ? Asset.native() : new Asset(code, issuer);
 ```
-
-The HTML report shows the code. Each trial in `--json` identifies the full `asset` as `XLM` or `CODE:ISSUER`.
 
 **Scheduled job.** Run one tick of the scheduler. This [test command](examples/cron/test.mjs) starts a [server](examples/cron/server.mjs) and queues a payment on the first run only. It calls `/cron` once per run and exits `0` only if the server says it paid. Try it from the same folder to see why requeuing the payment with a new transaction is risky:
 
@@ -148,7 +151,7 @@ node ../algol/dist/cli.js test --fault drop-send -- node ../algol/examples/cron/
 | `NOT_PAID` | `2` under `none`, otherwise `0` | No payment, and the app reported failure. Fix the control first: an app that can't pay without a fault proves nothing. Other faults give a warning. Review the retry policy. |
 | `UNKNOWN` | `2` | Incomplete evidence. Check the timeout, proxy routing and whether the fault took effect before rerunning. |
 
-Algol returns the highest exit code across trials. Setup errors exit `2`. Add `--json` for machine-readable results on stdout; app output goes to stderr.
+Algol returns the highest exit code across trials. Setup errors exit `2`. Add `--json` for machine-readable results on stdout; app output goes to stderr. Each trial's `asset` is `XLM` or `CODE:ISSUER`. The HTML report shows only the code.
 
 ## Fix a double payment
 
@@ -216,9 +219,10 @@ Schedule a run too. A network upgrade can change what an old SDK can read. On Te
 
 ## Limits
 
-- `algol test` runs on Testnet only. It expects one classic payment in XLM or one test asset per run. It doesn't test path payments, claimable balances, smart contract transfers or assets that require issuer approval. It retries at most once.
+- `algol test` runs on Testnet only. It expects one classic payment in the selected asset **per trial**, even if the command runs twice. It doesn't test path payments, claimable balances, smart contract transfers or assets that require issuer approval.
 - Only Node.js trusts the proxy's temporary certificate automatically via `NODE_EXTRA_CA_CERTS`. For other runtimes, configure the client to trust that file.
-- A pass covers only the trials you ran. Passing all four isn't an audit.
+- `crash` targets the command and its process tree, not a separate service or container. A detached process can survive.
+- A pass covers only the trials you ran. It isn't an audit.
 
 ## Evidence
 
