@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^17.5.0",
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^7.1.2",
+    "selfsigned": "^5.5.0"
   },
   "devDependencies": {
     "@types/cross-spawn": "^6.0.6",
