@@ -31,6 +31,14 @@ Use `STELLAR_RPC_URL` for `new rpc.Server(...)` and `STELLAR_HORIZON_URL` for `n
 
 `--rpc` and `--horizon` select the upstream Testnet servers (defaults: `https://soroban-testnet.stellar.org` and `https://horizon-testnet.stellar.org`). Algol checks both networks before funding accounts. It verifies payments through RPC, even when the app submits through Horizon or uses both APIs.
 
+## Scan outgoing payments
+
+`algol scan ADDRESS [--horizon URL] [--limit N] [--json]` reads Horizon without keys or a proxy. It defaults to public Horizon and the newest 1,000 payment records. For a Testnet trial, use the payer address with `--horizon https://horizon-testnet.stellar.org`.
+
+Compare the listed transaction hashes with your payout records. `LIKELY` flags repeats with a payment reference within 24 hours; `POSSIBLE` flags non-routine repeats within five minutes. Neither proves a mistake: history cannot tell you whether both payments were intended. Only successful outgoing `payment` operations are compared. Horizon retains limited history, and when the limit leaves older records unread, Algol omits the oldest transaction it read because the batch may be partial.
+
+Exit codes: `0` no findings, `1` findings to review, `2` could not scan.
+
 ## Related work
 
 - [LedgerDrill](https://github.com/M3264/ledgerdrill) demonstrates lost confirmations on Horizon with reference clients and offers a proxy for your own client.
