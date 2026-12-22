@@ -3,9 +3,17 @@ import { request as httpRequest, type IncomingMessage, type ServerResponse } fro
 import { createServer, request as httpsRequest, type Server, type ServerOptions } from "node:https";
 import { text } from "node:stream/consumers";
 import type { rpc } from "@stellar/stellar-sdk";
+import { AlgolError } from "./errors.js";
 import { horizonProblem, horizonRefused } from "./horizon.js";
 import { decode, resolveSubmission, type Submission } from "./ledger.js";
-import type { Fault } from "./verdict.js";
+import type { Fault, Run } from "./verdict.js";
+
+type Observation =
+  | { type: "run-started" }
+  | ({ type: "run-ended" } & Run)
+  | { type: "submitted" | "not-sent"; api: "rpc" | "horizon"; hash: string }
+  | { type: "reply-lost" | "status-hidden"; hash: string };
+export type TrialEvent = Observation & { at: string; run: number; count?: number };
 
 export type ProxyConfig = { rpc: rpc.Server; horizon: URL; tls: ServerOptions };
 
@@ -21,15 +29,33 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
   const submissions = new Map<string, Submission>();
   const active = new Set<Promise<void>>();
   const evidence = { faultHits: 0, problem: undefined as string | undefined };
+  const events = new Map<string, TrialEvent>();
+  let currentRun = 0;
+
+  function record(run: number, event: Observation) {
+    const key = `${run}:${event.type}:${"hash" in event ? event.hash : ""}`;
+    const first = events.get(key);
+    if (first) first.count = (first.count ?? 1) + 1;
+    else events.set(key, { at: new Date().toISOString(), run, ...event });
+  }
+
+  function startRun() {
+    record(++currentRun, { type: "run-started" });
+  }
+
+  function endRun(result: Run) {
+    record(currentRun, { type: "run-ended", ...result });
+  }
 
   // Stream unrelated Horizon traffic, including event streams, without parsing it.
-  function passThrough(req: IncomingMessage, res: ServerResponse, url: URL, path: string) {
-    const hash = /^\/transactions\/([a-f0-9]{64})$/i.exec(path)?.[1];
-    const hide = fault === "hide-status" && req.method === "GET" && hash && submissions.has(hash.toLowerCase());
+  function passThrough(req: IncomingMessage, res: ServerResponse, url: URL, path: string, run: number) {
+    const hash = /^\/transactions\/([a-f0-9]{64})$/i.exec(path)?.[1].toLowerCase();
+    const hide = fault === "hide-status" && req.method === "GET" && hash && submissions.has(hash);
     const request = url.protocol === "https:" ? httpsRequest : httpRequest;
     const upstream = request(url, { method: req.method, headers: { ...req.headers, host: url.host } }, (reply) => {
       if (hide && reply.statusCode === 200) {
         reply.resume();
+        record(run, { type: "status-hidden", hash });
         evidence.faultHits++;
         horizonProblem(res, 404);
         return;
@@ -43,24 +69,28 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
   }
 
   async function forward(api: "rpc" | "horizon", req: IncomingMessage, res: ServerResponse) {
+    // A held reply can outlive the command that sent the request.
+    const run = currentRun;
     const path = req.url!.split("?", 1)[0];
     const url = api === "rpc" ? rpc.serverURL : new URL(`.${req.url}`, horizon);
     const sync = api === "horizon" && path === "/transactions";
     if (api === "horizon" && (req.method !== "POST" || (!sync && path !== "/transactions_async"))) {
-      return passThrough(req, res, url, path);
+      return passThrough(req, res, url, path, run);
     }
 
     const body = await text(req);
     const call = api === "rpc" ? JSON.parse(body) : undefined;
     let sub: Submission | undefined;
     if (api === "horizon" || call.method === "sendTransaction") {
+      const envelope = api === "rpc" ? call.params.transaction : new URLSearchParams(body).get("tx") ?? url.searchParams.get("tx");
+      const { tx, hash } = decode(envelope);
       if (fault === "drop-before") {
+        record(run, { type: "not-sent", api, hash });
         evidence.faultHits++;
         res.destroy();
         return;
       }
-      const envelope = api === "rpc" ? call.params.transaction : new URLSearchParams(body).get("tx") ?? url.searchParams.get("tx");
-      const { tx, hash } = decode(envelope);
+      record(run, { type: "submitted", api, hash });
       sub = submissions.get(hash);
       if (!sub) {
         sub = { hash, maxTime: Number(tx.timeBounds?.maxTime ?? 0), needsLookup: false };
@@ -88,6 +118,7 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
         const receipt = await resolveSubmission(rpc, sub, startLedger, deadline);
         if (receipt && receipt.status !== "NOT_FOUND") {
           // The held reply is lost even if the client hung up while we waited.
+          record(run, { type: "reply-lost", hash: sub.hash });
           evidence.faultHits++;
           if (fault === "drop-send") res.destroy();
           else horizonProblem(res, 504);
@@ -97,6 +128,7 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
     } else if (reply.status === 200 && fault === "hide-status" && call.method === "getTransaction" && submissions.has(call.params.hash)) {
       const { id, result } = JSON.parse(reply.body);
       if (result && result.status !== "NOT_FOUND") {
+        record(run, { type: "status-hidden", hash: call.params.hash });
         const { latestLedger, latestLedgerCloseTime, oldestLedger, oldestLedgerCloseTime } = result;
         reply.body = JSON.stringify({ jsonrpc: "2.0", id, result: {
           status: "NOT_FOUND", txHash: call.params.hash, latestLedger, latestLedgerCloseTime, oldestLedger, oldestLedgerCloseTime,
@@ -124,7 +156,7 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Unable to bind the local proxy.");
+    if (!address || typeof address === "string") throw new AlgolError("Unable to bind the local proxy.");
     return `https://127.0.0.1:${address.port}`;
   }
 
@@ -141,7 +173,7 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
   }
   try {
     const [rpcUrl, horizonUrl] = await Promise.all(servers.map(listen));
-    return { rpcUrl, horizonUrl, submissions, evidence, disarm, close };
+    return { rpcUrl, horizonUrl, submissions, evidence, events, startRun, endRun, disarm, close };
   } catch (error) {
     await close();
     throw error;
