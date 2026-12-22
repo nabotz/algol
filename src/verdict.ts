@@ -2,14 +2,18 @@ export const faults = ["none", "drop-before", "drop-send", "hide-status"] as con
 export type Fault = (typeof faults)[number];
 export type Run = { exitCode: number | null; timedOut: boolean };
 
-export const exitCodes = {
-  UNKNOWN: 2,
-  DOUBLE_PAID: 1,
-  FALSE_FAILURE: 1,
-  FALSE_SUCCESS: 1,
-  NOT_PAID: 0,
-  PASS: 0,
-};
+export type Verdict = "UNKNOWN" | "DOUBLE_PAID" | "FALSE_FAILURE" | "FALSE_SUCCESS" | "NOT_PAID" | "PASS";
+
+export function trialExitCode(fault: Fault, verdict: Verdict) {
+  switch (verdict) {
+    case "UNKNOWN": return 2;
+    case "DOUBLE_PAID":
+    case "FALSE_FAILURE":
+    case "FALSE_SUCCESS": return 1;
+    case "NOT_PAID": return fault === "none" ? 2 : 0;
+    case "PASS": return 0;
+  }
+}
 
 type Evidence = {
   fault: Fault;
@@ -20,7 +24,7 @@ type Evidence = {
 };
 
 export function judge({ fault, faultHits, runs, paid, problem }: Evidence): {
-  verdict: keyof typeof exitCodes;
+  verdict: Verdict;
   reason: string;
 } {
   const last = runs.at(-1)!;
@@ -39,7 +43,10 @@ export function judge({ fault, faultHits, runs, paid, problem }: Evidence): {
       ? { verdict: "PASS", reason: "The app reported success and exactly one payment landed." }
       : { verdict: "FALSE_FAILURE", reason: "Payment landed; check the saved hash before reporting failure." };
   }
-  return last.exitCode === 0
-    ? { verdict: "FALSE_SUCCESS", reason: "No payment landed; wait for ledger confirmation before reporting success." }
-    : { verdict: "NOT_PAID", reason: "The app reported failure and no payment landed; review its retry policy." };
+  if (last.exitCode === 0) {
+    return { verdict: "FALSE_SUCCESS", reason: "No payment landed; wait for ledger confirmation before reporting success." };
+  }
+  return { verdict: "NOT_PAID", reason: fault === "none"
+    ? "The app did not pay even without a fault. Fix the setup first: check the command, server addresses and certificate."
+    : "The app reported failure and no payment landed; review its retry policy." };
 }

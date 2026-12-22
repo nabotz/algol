@@ -2,11 +2,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Payment } from "./ledger.js";
 import type { TrialEvent } from "./proxy.js";
-import type { exitCodes, Fault, Run } from "./verdict.js";
+import type { Fault, Run, Verdict } from "./verdict.js";
 
 export type ReportTrial = {
   fault: Fault;
-  verdict: keyof typeof exitCodes;
+  verdict: Verdict;
   reason: string;
   amount: string;
   runs: Run[];
@@ -40,6 +40,9 @@ function summary(trials: ReportTrial[], incomplete: boolean) {
     const { amount, payments } = trials[double];
     return `<h1>This app can pay twice.</h1>
       <p>In <a href="#trial-${double + 1}">trial ${double + 1}</a>, the recipient got ${escape(payments.length * Number(amount))} XLM instead of ${escape(Number(amount))} XLM.</p>`;
+  }
+  if (trials.some((t) => t.fault === "none" && t.verdict === "NOT_PAID")) {
+    return `<h1>The app never paid in the control trial, so we can’t tell if retries are safe.</h1><p>Fix the setup and run the test again.</p>`;
   }
   if (incomplete || trials.some((t) => t.verdict === "UNKNOWN")) {
     return `<h1>We can’t rule out a double payment.</h1><p>Algol couldn’t verify every trial.</p>`;

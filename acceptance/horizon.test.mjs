@@ -16,8 +16,9 @@ const TRIALS = [
   ["hide-status", "naive", "DOUBLE_PAID", 2, 1, 2],
   ["hide-status", "safe", "PASS", 1, 0, 2],
   ["none", "both", "DOUBLE_PAID", 2, 1, 1],
-  ["none", "underfunded", "NOT_PAID", 0, 0, 2],
-  ["none", "refused", "NOT_PAID", 0, 0, 2],
+  ["none", "underfunded", "NOT_PAID", 0, 2, 2],
+  ["none", "refused", "NOT_PAID", 0, 2, 2],
+  ["drop-before", "gives-up", "NOT_PAID", 0, 0, 2],
   ["none", "rpc", "PASS", 1, 0, 1],
 ];
 

@@ -26,6 +26,21 @@ test("invalid options replace stale results without treating command arguments a
   assert.equal(readFileSync(other, "utf8"), "untouched");
 });
 
+test("a double payment still leads the report when the control never paid", async (t) => {
+  const file = join(folder(t), "mixed.html");
+  const save = await prepareReport(file);
+  const failed = { exitCode: 1, timedOut: false };
+  const payment = { hash: "b".repeat(64), ledger: 123, at: "2026-01-01T00:00:00Z" };
+  await save([{
+    fault: "none", verdict: "NOT_PAID", reason: "Check the setup.", amount: "10.0000000",
+    runs: [failed, failed], events: [], payments: [],
+  }, {
+    fault: "drop-send", verdict: "DOUBLE_PAID", reason: "Multiple payments landed.", amount: "10.0000000",
+    runs: [failed, { exitCode: 0, timedOut: false }], events: [], payments: [payment, payment],
+  }]);
+  assert.match(readFileSync(file, "utf8"), /<h1>[^<]*pay twice/i);
+});
+
 test("an incomplete report keeps both payments in a completed transaction and escapes the reason", async (t) => {
   const file = join(folder(t), "partial.html");
   const save = await prepareReport(file);

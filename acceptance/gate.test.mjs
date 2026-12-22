@@ -22,7 +22,7 @@ const MISBEHAVIOUR = [
   ["two payments in one transaction", [...PAY, "two-ops"], "DOUBLE_PAID", 2, 1, 1],
   ["paid, but the app keeps saying failed", [...PAY, "stubborn"], "FALSE_FAILURE", 1, 1, 2],
   ["says paid without paying", ["node", "-e", "process.exit(0)"], "FALSE_SUCCESS", 0, 1, 1],
-  ["says failed without paying", ["node", "-e", "process.exit(3)"], "NOT_PAID", 0, 0, 2],
+  ["says failed without paying", ["node", "-e", "process.exit(3)"], "NOT_PAID", 0, 2, 2],
   ["wrong amount", [...PAY, "wrong-amount"], "UNKNOWN", null, 2, 1],
   ["one payment goes around the proxy", [...PAY, "mixed"], "UNKNOWN", null, 2, 1],
 ];
