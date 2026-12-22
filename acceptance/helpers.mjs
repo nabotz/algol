@@ -66,3 +66,31 @@ export async function startPublicNetwork(answer) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { url: `http://127.0.0.1:${server.address().port}`, requests, close: () => server.close() };
 }
+
+/** Passes everything on to a Testnet server, but hangs up instead of answering when lose(name, count) says so. */
+export async function startRelay(upstream, lose) {
+  const seen = {};
+  const lost = {};
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const headers = Object.fromEntries(["accept", "content-type"].filter((key) => request.headers[key]).map((key) => [key, request.headers[key]]));
+      const reply = await fetch(new URL(`.${request.url}`, upstream), { method: request.method, headers, body: body || undefined });
+      const answer = await reply.text();
+      const name = body.startsWith("{") ? JSON.parse(body).method : `${request.method} ${request.url}`;
+      seen[name] = (seen[name] ?? 0) + 1;
+      if (lose(name, seen[name])) {
+        lost[name] = (lost[name] ?? 0) + 1;
+        response.destroy();
+        return;
+      }
+      response.writeHead(reply.status, { "content-type": reply.headers.get("content-type") });
+      response.end(answer);
+    } catch {
+      response.destroy();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, lost, close: () => server.close() };
+}

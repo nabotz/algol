@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { LIVE, PUBLIC, algol, assertLedgerAgrees, runTrial, startPublicNetwork } from "./helpers.mjs";
+import { LIVE, PUBLIC, algol, assertLedgerAgrees, runTrial, startPublicNetwork, startRelay } from "./helpers.mjs";
 
 const APP = ["node", "acceptance/fixtures/asset.mjs"];
 const ISSUED = /^USDC:(G[A-Z2-7]{55})$/;
@@ -60,11 +60,29 @@ describe("assets on Testnet", { concurrency: 4 }, () => {
     assert.match(trial.reason, /asset/i);
   });
 
-  test("an app that should pay XLM never sees an issuer", LIVE, async () => {
-    const check = "process.exit(process.env.STELLAR_ASSET_CODE === 'XLM' && !('STELLAR_ASSET_ISSUER' in process.env) ? 7 : 8)";
-    const { trial } = await runTrial("none", ["node", "-e", check], { env: { STELLAR_ASSET_CODE: "OLD", STELLAR_ASSET_ISSUER: "GOLD" } });
-    assert.equal(trial.runs[0].exitCode, 7);
-    assert.equal(trial.asset, "XLM");
+  for (const options of [[], ["--asset", "xlm"], ["--asset", "native"]]) {
+    test(`an app that should pay XLM never sees an issuer ${options.join(" ")}`, LIVE, async () => {
+      const check = "process.exit(process.env.STELLAR_ASSET_CODE === 'XLM' && !('STELLAR_ASSET_ISSUER' in process.env) ? 7 : 8)";
+      const { trial } = await runTrial("none", ["node", "-e", check], { env: { STELLAR_ASSET_CODE: "OLD", STELLAR_ASSET_ISSUER: "GOLD" }, options });
+      assert.equal(trial.runs[0].exitCode, 7);
+      assert.equal(trial.asset, "XLM");
+    });
+  }
+
+  test("lost replies to Algol's own questions cost time, not the verdict", LIVE, async () => {
+    // The app talks to Horizon only, so every RPC request here is Algol's. Horizon's first page is its network check.
+    const rpc = await startRelay("https://soroban-testnet.stellar.org", (name, count) => name !== "getNetwork" && count % 2 === 1);
+    const horizon = await startRelay("https://horizon-testnet.stellar.org", (name, count) => name === "GET /" && count % 2 === 0);
+    try {
+      const { code, trial } = await runTrial("none", [...APP, "three-times"], { options: ["--asset", "USDC", "--rpc", rpc.url, "--horizon", horizon.url] });
+      assert.deepEqual([trial.verdict, trial.paid, code], ["DOUBLE_PAID", 3, 1], trial.reason);
+      assert.deepEqual(Object.keys(rpc.lost).sort(), ["getLedgerEntries", "getTransaction", "sendTransaction"]);
+      assert.ok(horizon.lost["GET /"] >= 1);
+      await assertLedgerAgrees(trial);
+    } finally {
+      rpc.close();
+      horizon.close();
+    }
   });
 });
 
