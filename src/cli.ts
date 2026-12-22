@@ -8,6 +8,7 @@ import { proxyCertificate } from "./certificate.js";
 import { amount, inspect } from "./ledger.js";
 import { startProxy, type ProxyConfig } from "./proxy.js";
 import { redact, run } from "./run.js";
+import { scan } from "./scan.js";
 import { exitCodes, faults, judge, type Fault } from "./verdict.js";
 
 function options(args: string[]) {
@@ -83,7 +84,12 @@ async function trial(config: ProxyConfig & { bundle: string }, fault: Fault, com
 const args = process.argv.slice(2);
 const trials = [];
 let network: string | undefined;
-try {
+if (args[0] === "scan") {
+  process.exitCode = await scan(args.slice(1)).catch((error) => {
+    console.error(redact(error.message));
+    return 2;
+  });
+} else try {
   const opts = options(args);
   const server = new rpc.Server(opts.rpc, { allowHttp: true, timeout: 15_000 });
   server.httpClient.defaults.maxRedirects = 0;
