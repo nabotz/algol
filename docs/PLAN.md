@@ -1,0 +1,84 @@
+# Plan
+
+## What Algol answers
+
+After a network failure, did this app pay the recipient exactly once, and does the app know it?
+
+The first users are developers who already run payout code on Stellar. New code written by strong AI models often avoids this bug, so existing code is the main target.
+
+## How one trial works
+
+1. Create a new payer and a new recipient on Testnet with Friendbot. Retry a failed funding request, then wait until the chosen RPC server can read both accounts. Only then record the payer's sequence number and the current ledger.
+2. Start a local proxy in front of Stellar RPC and arm one fault.
+3. Run the user's command. Exit code 0 means the app says "paid". A nonzero exit code means the app says "failed". A run that hangs past its time limit, is killed or cannot start says nothing at all: stop its whole process tree and report `UNKNOWN`.
+4. Let requests that are still inside the proxy finish, then disarm the fault.
+5. If the app said "failed", run the same command once more. This stands for a person pressing retry, a queue or a cron job. If the app said "paid", do not run it again: a second payment would be our fault, not the app's.
+6. Count the payments on the ledger and give a verdict.
+
+The command receives these environment variables:
+
+| Variable | Value |
+|---|---|
+| `STELLAR_RPC_URL` | The proxy |
+| `STELLAR_NETWORK_PASSPHRASE` | The network's passphrase |
+| `STELLAR_SECRET` | The throwaway payer |
+| `STELLAR_DESTINATION` | The throwaway recipient |
+| `STELLAR_AMOUNT` | The amount in XLM |
+| `STATE_DIR` | An empty folder that survives between the two runs of one trial |
+
+## Faults
+
+| Name | What happens during the first run |
+|---|---|
+| `none` | Nothing. This is the control |
+| `drop-before` | Every `sendTransaction` connection is cut before it is forwarded |
+| `drop-send` | `sendTransaction` is forwarded. If the server answers `PENDING` or `DUPLICATE`, the proxy waits until the transaction is in a ledger, then cuts the connection. `ERROR` and `TRY_AGAIN_LATER` pass through unchanged. The wait has a limit |
+| `hide-status` | `sendTransaction` works, but `getTransaction` answers `NOT_FOUND` for every hash seen in this trial |
+
+A fault stays active for the whole first run, not for a single request, because many apps resend a few times before they give up.
+
+## What counts as a payment
+
+One successful native payment operation from the payer to the recipient for exactly `STELLAR_AMOUNT`. Two such operations in one transaction are two payments. Any other transfer from the payer to the recipient, such as a wrong amount, makes the verdict `UNKNOWN`.
+
+## Verdicts
+
+Check from top to bottom.
+
+| Verdict | When | Exit code |
+|---|---|---|
+| `UNKNOWN` | The evidence is incomplete | 2 |
+| `DOUBLE_PAID` | More payments than expected | 1 |
+| `FALSE_FAILURE` | The right number of payments, but the app still says "failed" | 1 |
+| `FALSE_SUCCESS` | The app says "paid", but there are too few payments | 1 |
+| `NOT_PAID` | Too few payments, and the app says "failed" | 0, with a warning |
+| `PASS` | Exactly the expected payments, and the app says "paid" | 0 |
+
+The verdict is `UNKNOWN` in at least these cases:
+
+- The payer's final sequence number is not explained by the distinct transactions that the proxy saw and that reached a ledger, failed ones included. Some traffic went around the proxy, or the app used an operation Algol does not support yet, such as `bumpSequence`.
+- A fault was armed but never took effect. For `drop-send`, that means no reply was cut after a transaction had landed.
+- A transaction is still unresolved when the time limit ends.
+- A run did not finish on its own.
+
+Setup errors, such as a refused network, also exit with 2.
+
+## Rules that are easy to get wrong
+
+- `NOT_FOUND` is not proof of failure. It becomes proof only when the same RPC server has history for the whole period, from before the submission to a ledger that closed after the transaction's `maxTime`. A `maxTime` of 0 never expires.
+- `DUPLICATE` means the server already knows the transaction. It does not mean the payment succeeded or failed.
+- A sequence number is not a counter of requests. Sending the same transaction five times uses one sequence number at most.
+- Count payment operations, not transactions. One transaction can hold many payments.
+- Funding the accounts is not a payment.
+- Count from the ledger, never from the app's output.
+- Refuse Mainnet by asking the upstream server for its passphrase, not by trusting a flag.
+
+## Order of work
+
+RPC comes first, because Horizon is close to its end of life. A Horizon proxy follows only if the second gate needs it. The scanner needs account history, which RPC does not offer, so its data source stays behind a small interface.
+
+## Known open question
+
+The Stellar SDK refuses a plain `http://` RPC address unless the app passes `allowHttp`. Our own examples pass it. An app written by someone else may not, so gate 002 has to choose between a small change in that app and a local certificate trusted through `NODE_EXTRA_CA_CERTS`.
+
+Not planned: a dashboard, a database, user accounts, a smart contract, or a new payment SDK.
