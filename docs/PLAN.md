@@ -8,7 +8,7 @@ The first users are developers who already run payout code on Stellar. New code 
 
 ## How one trial works
 
-1. Create a new payer and a new recipient on Testnet with Friendbot. Retry a failed funding request, then wait until the chosen RPC server can read both accounts. Only then record the payer's sequence number and the current ledger.
+1. Fund a fresh payer and recipient in parallel with Testnet Friendbot. For `--asset CODE` other than `XLM`, fund a fresh issuer alongside them. Retry failed funding requests and wait until RPC can read all the accounts. For an issued asset, prepare it as described below. Only then record the payer's sequence number and the current ledger.
 2. Start a local proxy in front of Stellar RPC and arm one fault.
 3. Run the user's command. Exit code 0 means the app says "paid". A nonzero exit code means the app says "failed". A run that hangs past its time limit, is killed unexpectedly or cannot start says nothing at all: stop its whole process tree and report `UNKNOWN`. Normally the command must exit and its output must close. After Algol deliberately stops it under `crash`, wait only for the command to exit: a detached process may still hold its output open.
 4. Let requests that are still inside the proxy finish, then disarm the fault. Under `crash`, wait for every accepted submission to reach a ledger, with the same limit as `drop-send`. If the command didn't stop or a submission didn't land in time, the trial is `UNKNOWN` regardless of the next run.
@@ -24,8 +24,14 @@ The command receives these environment variables:
 | `STELLAR_NETWORK_PASSPHRASE` | The network's passphrase |
 | `STELLAR_SECRET` | The throwaway payer |
 | `STELLAR_DESTINATION` | The throwaway recipient |
-| `STELLAR_AMOUNT` | The amount in XLM |
+| `STELLAR_AMOUNT` | The amount in the selected asset |
+| `STELLAR_ASSET_CODE` | The requested code, default `XLM` |
+| `STELLAR_ASSET_ISSUER` | The trial's issuer account, absent for native XLM |
 | `STATE_DIR` | An empty folder that survives between the two runs of one trial |
+
+## Preparing an issued asset
+
+The issuer submits one transaction signed by all three accounts. The payer and recipient each open a trustline, then the issuer pays the payer 10,000 units. If a reply is lost, look up the original hash and resend only the same signed transaction while it can still land. A refusal on retry does not resolve the first attempt. Require `SUCCESS` for that hash and wait for both RPC and Horizon (`history_latest_ledger`) to reach its ledger. If setup fails, expires or cannot be confirmed in time, exit `2` without starting the command. Native XLM needs no issuer or setup transaction.
 
 ## Faults
 
@@ -41,7 +47,7 @@ A fault stays active for the whole first run, not for a single request, because 
 
 ## What counts as a payment
 
-One successful native payment operation from the payer to the recipient for exactly `STELLAR_AMOUNT`. Two such operations in one transaction are two payments. Any other transfer from the payer to the recipient, such as a wrong amount, makes the verdict `UNKNOWN`.
+One successful `payment` operation from the payer to the recipient for exactly `STELLAR_AMOUNT` of the selected asset. Check the ledger envelope for native XLM or for a match on both code and issuer. Two such operations in one transaction are two payments. Any other transfer to the recipient, even with the right code but a different issuer, makes the verdict `UNKNOWN`.
 
 ## Verdicts
 
@@ -57,7 +63,7 @@ Check from top to bottom.
 | `NOT_PAID` | The app says "failed" and did not pay under an injected fault | 0, with a warning |
 | `PASS` | Exactly the expected payments, and the app says "paid" | 0 |
 
-If the control ends with `NOT_PAID`, fix the setup first: check the command, server addresses and certificate. The report still leads with any confirmed double payment. Across trials, the highest exit code wins.
+If the control ends with `NOT_PAID`, fix the setup first: check the command, asset, server addresses and certificate. The report still leads with any confirmed double payment. Across trials, the highest exit code wins.
 
 The verdict is `UNKNOWN` in at least these cases:
 

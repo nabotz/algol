@@ -9,6 +9,7 @@ export type ReportTrial = {
   verdict: Verdict;
   reason: string;
   amount: string;
+  asset: string;
   runs: Run[];
   events: TrialEvent[];
   payments: Payment[];
@@ -34,12 +35,17 @@ function time(at: string, clockOnly = false) {
   return `<time datetime="${escape(at)}">${escape(label)}</time>`;
 }
 
+function paymentAmount({ amount, asset }: ReportTrial, count = 1) {
+  const [code] = asset.split(":", 1);
+  return `${count * Number(amount)} ${code}`;
+}
+
 function summary(trials: ReportTrial[], incomplete: boolean) {
   const double = trials.findIndex((t) => t.verdict === "DOUBLE_PAID");
   if (double >= 0) {
-    const { amount, payments } = trials[double];
+    const trial = trials[double];
     return `<h1>This app can pay twice.</h1>
-      <p>In <a href="#trial-${double + 1}">trial ${double + 1}</a>, the recipient got ${escape(payments.length * Number(amount))} XLM instead of ${escape(Number(amount))} XLM.</p>`;
+      <p>In <a href="#trial-${double + 1}">trial ${double + 1}</a>, the recipient got ${escape(paymentAmount(trial, trial.payments.length))} instead of ${escape(paymentAmount(trial))}.</p>`;
   }
   if (trials.some((t) => t.fault === "none" && t.verdict === "NOT_PAID")) {
     return `<h1>The app never paid in the control trial, so we can’t tell if retries are safe.</h1><p>Fix the setup and run the test again.</p>`;
@@ -106,7 +112,7 @@ function section(trial: ReportTrial, i: number) {
   const unknown = verdict === "UNKNOWN";
   const tone = verdict === "PASS" ? "good" : unknown || verdict === "NOT_PAID" ? "caution" : "bad";
   const count = payments.length;
-  const total = `${count} ${count === 1 ? "payment" : "payments"}, ${count * Number(trial.amount)} XLM`;
+  const total = `${count} ${count === 1 ? "payment" : "payments"}, ${paymentAmount(trial, count)}`;
   const said = runs.map((run, index) => index ? answer(run).toLowerCase() : answer(run)).join(", then ");
   return `<section data-fault="${escape(fault)}" data-verdict="${escape(verdict)}" id="trial-${i + 1}">
     <div class="row"><span>Trial ${i + 1} <code>${escape(fault)}</code></span><b class="${tone}">${escape(verdict)}</b></div>

@@ -9,4 +9,5 @@
 | [005 One page that shows what happened](tasks/005-report.md) | Passed, 8 of 8 acceptance tests |
 | [006 A README that a newcomer can follow, and a package that installs](tasks/006-readme.md) | Passed, 9 of 9 acceptance tests |
 | [007 A control trial that fails must not look fine](tasks/007-control.md) | Passed, 68 of 68 acceptance tests |
+| [008 Test payouts in USDC and other assets](tasks/008-assets.md) | In progress |
 | [009 The app dies right after it paid](tasks/009-crash.md) | In progress |

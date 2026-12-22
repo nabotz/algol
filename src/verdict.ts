@@ -50,6 +50,6 @@ export function judge({ fault, faultHits, runs, paid, problem }: Evidence): {
     return { verdict: "FALSE_SUCCESS", reason: "No payment landed; wait for ledger confirmation before reporting success." };
   }
   return { verdict: "NOT_PAID", reason: fault === "none"
-    ? "The app did not pay even without a fault. Fix the setup first: check the command, server addresses and certificate."
+    ? "The app did not pay even without a fault. Fix the setup first: check the command, asset, server addresses and certificate."
     : "The app reported failure and no payment landed; review its retry policy." };
 }
