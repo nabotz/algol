@@ -14,7 +14,7 @@ const folder = mkdtempSync(join(tmpdir(), "algol-crash-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 
 const TRIALS = [
-  // name, command, verdict, payments, exit code, new transactions in the second run
+  // name, command, verdict, payments, exit code, new transactions in the second run, options
   ["a naive app over RPC", ["node", "examples/naive.mjs"], "DOUBLE_PAID", 2, 1, 1],
   ["a safe app over RPC", ["node", "examples/safe.mjs"], "PASS", 1, 0, 0],
   ["a naive app over Horizon", [...HORIZON, "naive"], "DOUBLE_PAID", 2, 1, 1],
@@ -23,12 +23,14 @@ const TRIALS = [
   ["a scheduled job", ["node", "examples/cron/test.mjs"], "DOUBLE_PAID", 2, 1, 1],
   ["an app that saves the hash in its error handler", [...CRASH, "late"], "DOUBLE_PAID", 2, 1, 1],
   ["an app whose child process pays", [...CRASH, "parent"], "PASS", 1, 0, 0],
+  ["a naive app that pays USDC", ["node", "examples/naive.mjs"], "DOUBLE_PAID", 2, 1, 1, ["--asset", "USDC"]],
+  ["a safe app that pays USDC", ["node", "examples/safe.mjs"], "PASS", 1, 0, 0, ["--asset", "USDC"]],
 ];
 
 describe("crash on Testnet", { concurrency: 4 }, () => {
-  for (const [name, command, verdict, paid, exitCode, again] of TRIALS) {
+  for (const [name, command, verdict, paid, exitCode, again, options = []] of TRIALS) {
     test(`${name}: ${verdict}`, LIVE, async () => {
-      const { code, trial } = await runTrial("crash", command, { env: { POLL_SECONDS: "60" } });
+      const { code, trial } = await runTrial("crash", command, { env: { POLL_SECONDS: "60" }, options });
       assert.deepEqual(trial.runs, [KILLED, PAID], trial.reason);
       assert.deepEqual([trial.verdict, trial.paid, code], [verdict, paid, exitCode], trial.reason);
       assert.equal(trial.faultHits, 1);
@@ -46,6 +48,7 @@ describe("crash on Testnet", { concurrency: 4 }, () => {
         assert.equal(new Set(trial.txHashes).size, 2);
         assert.match(trial.reason, /before/i, "the advice must say when to save the transaction");
       }
+      assert.match(trial.asset, options.length ? /^USDC:G[A-Z2-7]{55}$/ : /^XLM$/);
       await assertLedgerAgrees(trial);
     });
   }

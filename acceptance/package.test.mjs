@@ -57,9 +57,10 @@ describe("README", () => {
     const options = [...cli.matchAll(/^\s+(\w+): \{ type: "/gm)].map(([, name]) => `--${name}`);
     assert.ok(options.length >= 7);
     const words = [
-      ...options, "drop-before", "drop-send", "hide-status", "LIKELY", "POSSIBLE",
+      ...options, "drop-before", "drop-send", "hide-status", "crash", "LIKELY", "POSSIBLE",
       "PASS", "DOUBLE_PAID", "FALSE_FAILURE", "FALSE_SUCCESS", "NOT_PAID", "UNKNOWN",
-      "STELLAR_RPC_URL", "STELLAR_HORIZON_URL", "STELLAR_NETWORK_PASSPHRASE", "STELLAR_SECRET", "STELLAR_DESTINATION", "STELLAR_AMOUNT", "STATE_DIR",
+      "STELLAR_RPC_URL", "STELLAR_HORIZON_URL", "STELLAR_NETWORK_PASSPHRASE", "STELLAR_SECRET", "STELLAR_DESTINATION", "STELLAR_AMOUNT",
+      "STELLAR_ASSET_CODE", "STELLAR_ASSET_ISSUER", "STATE_DIR",
       "sequenceDiagram", "upload-artifact", "always()",
     ];
     for (const word of words) assert.ok(readme.includes(word), `${word} is missing`);

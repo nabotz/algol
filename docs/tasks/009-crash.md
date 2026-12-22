@@ -36,6 +36,8 @@ A deploy, an out-of-memory kill or a power cut can stop an app between sending a
   - an accepted transaction never reaches a ledger
 - `node --test acceptance/crash.test.mjs` passes on Testnet, and so do the other acceptance tests.
 - It works on Windows and on Linux. The CI of your pull request runs your offline tests on both.
+- It works together with `--asset` from task 008.
+- A busy computer does not change the result. Stopping a process tree on Windows takes a third of a second on a quiet one.
 
 ## Out of scope
 
