@@ -11,7 +11,7 @@ import { startProxy, type ProxyConfig } from "./proxy.js";
 import { prepareReport, type ReportTrial, type SaveReport } from "./report.js";
 import { redact, run } from "./run.js";
 import { scan } from "./scan.js";
-import { exitCodes, faults, judge, type Fault, type Run } from "./verdict.js";
+import { faults, judge, trialExitCode, type Fault, type Run } from "./verdict.js";
 
 function options(args: string[]) {
   const separator = args.indexOf("--");
@@ -126,8 +126,9 @@ if (args[0] === "scan") {
     step = `Running the trial (${fault})`;
     const result = await trial(config, fault, opts.command, opts.timeout);
     trials.push(result);
-    code = Math.max(code, exitCodes[result.verdict]);
-    if (result.verdict === "NOT_PAID") console.error(`Warning: ${result.reason}`);
+    const trialCode = trialExitCode(fault, result.verdict);
+    code = Math.max(code, trialCode);
+    if (result.verdict === "NOT_PAID") console.error(`${trialCode === 0 ? "Warning" : "Error"}: ${result.reason}`);
     if (!opts.json) console.log(`${fault}: ${result.verdict} (${result.paid}/${result.expected}) — ${result.reason}`);
   }
   if (opts.json) console.log(JSON.stringify({ version: 1, network, trials }));
