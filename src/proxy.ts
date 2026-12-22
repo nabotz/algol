@@ -40,7 +40,8 @@ export async function startProxy(upstream: rpc.Server, fault: Fault, startLedger
         if (fault === "drop-send") {
           const deadline = Date.now() + Math.min(timeout, 30_000);
           const receipt = await resolveSubmission(upstream, sub, startLedger, deadline);
-          if (receipt && receipt.status !== "NOT_FOUND" && !res.destroyed) {
+          if (receipt && receipt.status !== "NOT_FOUND") {
+            // The held reply is lost even if the client hung up while we waited.
             evidence.faultHits++;
             res.destroy();
             return;
