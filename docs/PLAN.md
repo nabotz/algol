@@ -31,7 +31,7 @@ The command receives these environment variables:
 
 | Name | What happens during the first run |
 |---|---|
-| `none` | Nothing. This is the control |
+| `none` | No interruption. This control checks that the app can pay before we draw conclusions about retries |
 | `drop-before` | Every `sendTransaction` connection is cut before it is forwarded |
 | `drop-send` | `sendTransaction` is forwarded. If the server answers `PENDING` or `DUPLICATE`, the proxy waits until the transaction is in a ledger, then cuts the connection. `ERROR` and `TRY_AGAIN_LATER` pass through unchanged. The wait has a limit. If the app stops waiting first, its reply is lost just the same, so that counts as the fault taking effect once the transaction has landed |
 | `hide-status` | `sendTransaction` works, but `getTransaction` answers `NOT_FOUND` for every hash seen in this trial |
@@ -52,8 +52,11 @@ Check from top to bottom.
 | `DOUBLE_PAID` | More payments than expected | 1 |
 | `FALSE_FAILURE` | The right number of payments, but the app still says "failed" | 1 |
 | `FALSE_SUCCESS` | The app says "paid", but there are too few payments | 1 |
-| `NOT_PAID` | Too few payments, and the app says "failed" | 0, with a warning |
+| `NOT_PAID` | The app says "failed" and did not pay even without a fault (`none`) | 2 |
+| `NOT_PAID` | The app says "failed" and did not pay under an injected fault | 0, with a warning |
 | `PASS` | Exactly the expected payments, and the app says "paid" | 0 |
+
+If the control ends with `NOT_PAID`, fix the setup first: check the command, server addresses and certificate. The report still leads with any confirmed double payment. Across trials, the highest exit code wins.
 
 The verdict is `UNKNOWN` in at least these cases:
 
