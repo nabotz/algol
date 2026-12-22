@@ -1,93 +1,149 @@
 import { once } from "node:events";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request as httpsRequest, type Server, type ServerOptions } from "node:https";
 import { text } from "node:stream/consumers";
 import type { rpc } from "@stellar/stellar-sdk";
+import { horizonProblem, horizonRefused } from "./horizon.js";
 import { decode, resolveSubmission, type Submission } from "./ledger.js";
 import type { Fault } from "./verdict.js";
 
-export async function startProxy(upstream: rpc.Server, fault: Fault, startLedger: number, timeout: number) {
+export type ProxyConfig = { rpc: rpc.Server; horizon: URL; tls: ServerOptions };
+
+async function post(url: URL, body: string, contentType: string, timeout: number) {
+  const response = await fetch(url, {
+    method: "POST", headers: { "content-type": contentType }, body,
+    redirect: "manual", signal: AbortSignal.timeout(timeout),
+  });
+  return { status: response.status, type: response.headers.get("content-type"), body: await response.text() };
+}
+
+export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Fault, startLedger: number, timeout: number) {
   const submissions = new Map<string, Submission>();
   const active = new Set<Promise<void>>();
   const evidence = { faultHits: 0, problem: undefined as string | undefined };
 
-  async function forward(req: IncomingMessage, res: ServerResponse) {
+  // Stream unrelated Horizon traffic, including event streams, without parsing it.
+  function passThrough(req: IncomingMessage, res: ServerResponse, url: URL, path: string) {
+    const hash = /^\/transactions\/([a-f0-9]{64})$/i.exec(path)?.[1];
+    const hide = fault === "hide-status" && req.method === "GET" && hash && submissions.has(hash.toLowerCase());
+    const request = url.protocol === "https:" ? httpsRequest : httpRequest;
+    const upstream = request(url, { method: req.method, headers: { ...req.headers, host: url.host } }, (reply) => {
+      if (hide && reply.statusCode === 200) {
+        reply.resume();
+        evidence.faultHits++;
+        horizonProblem(res, 404);
+        return;
+      }
+      res.writeHead(reply.statusCode!, reply.headers);
+      reply.pipe(res);
+    });
+    upstream.on("error", () => res.destroy());
+    res.once("close", () => upstream.destroy());
+    req.pipe(upstream);
+  }
+
+  async function forward(api: "rpc" | "horizon", req: IncomingMessage, res: ServerResponse) {
+    const path = req.url!.split("?", 1)[0];
+    const url = api === "rpc" ? rpc.serverURL : new URL(`.${req.url}`, horizon);
+    const sync = api === "horizon" && path === "/transactions";
+    if (api === "horizon" && (req.method !== "POST" || (!sync && path !== "/transactions_async"))) {
+      return passThrough(req, res, url, path);
+    }
+
     const body = await text(req);
-    const { method, params } = JSON.parse(body);
+    const call = api === "rpc" ? JSON.parse(body) : undefined;
     let sub: Submission | undefined;
-    if (method === "sendTransaction") {
+    if (api === "horizon" || call.method === "sendTransaction") {
       if (fault === "drop-before") {
         evidence.faultHits++;
         res.destroy();
         return;
       }
-      const { tx, hash } = decode(params.transaction);
+      const envelope = api === "rpc" ? call.params.transaction : new URLSearchParams(body).get("tx") ?? url.searchParams.get("tx");
+      const { tx, hash } = decode(envelope);
       sub = submissions.get(hash);
       if (!sub) {
-        sub = { hash, maxTime: Number(tx.timeBounds?.maxTime ?? 0), accepted: false };
+        sub = { hash, maxTime: Number(tx.timeBounds?.maxTime ?? 0), needsLookup: false };
         submissions.set(hash, sub);
       }
     }
 
-    const response = await fetch(upstream.serverURL, {
-      method: "POST", headers: { "content-type": "application/json" }, body,
-      redirect: "error", signal: AbortSignal.timeout(15_000),
-    });
-    let reply = await response.text();
-    if (response.ok && sub) {
-      const { result } = JSON.parse(reply);
-      if (result?.status === "PENDING" || result?.status === "DUPLICATE") {
-        sub.accepted = true;
-        if (fault === "drop-send") {
-          const deadline = Date.now() + Math.min(timeout, 30_000);
-          const receipt = await resolveSubmission(upstream, sub, startLedger, deadline);
-          if (receipt && receipt.status !== "NOT_FOUND") {
-            // The held reply is lost even if the client hung up while we waited.
-            evidence.faultHits++;
-            res.destroy();
-            return;
-          }
+    const type = req.headers["content-type"] ?? (api === "rpc" ? "application/json" : "application/x-www-form-urlencoded");
+    const reply = await post(url, body, type, sync ? 60_000 : 15_000).catch(() => undefined);
+    if (!reply) {
+      // The upstream may have received the transaction before the connection failed.
+      if (sub) sub.needsLookup = true;
+      else evidence.problem = "The proxy lost an RPC reply; check the upstream server.";
+      res.destroy();
+      return;
+    }
+    if (sub) {
+      const pending = api === "rpc"
+        ? ["PENDING", "DUPLICATE"].includes(JSON.parse(reply.body).result?.status)
+        : !horizonRefused(reply.status, reply.body);
+      // A refusal on a retry must not erase another attempt at the same hash.
+      if (pending) sub.needsLookup = true;
+      if (pending && (fault === "drop-send" || (fault === "hide-status" && sync))) {
+        const deadline = Date.now() + Math.min(timeout, 30_000);
+        const receipt = await resolveSubmission(rpc, sub, startLedger, deadline);
+        if (receipt && receipt.status !== "NOT_FOUND") {
+          // The held reply is lost even if the client hung up while we waited.
+          evidence.faultHits++;
+          if (fault === "drop-send") res.destroy();
+          else horizonProblem(res, 504);
+          return;
         }
       }
-    } else if (response.ok && fault === "hide-status" && method === "getTransaction" && submissions.has(params.hash)) {
-      const { id, result } = JSON.parse(reply);
+    } else if (reply.status === 200 && fault === "hide-status" && call.method === "getTransaction" && submissions.has(call.params.hash)) {
+      const { id, result } = JSON.parse(reply.body);
       if (result && result.status !== "NOT_FOUND") {
         const { latestLedger, latestLedgerCloseTime, oldestLedger, oldestLedgerCloseTime } = result;
-        reply = JSON.stringify({ jsonrpc: "2.0", id, result: {
-          status: "NOT_FOUND", txHash: params.hash, latestLedger, latestLedgerCloseTime, oldestLedger, oldestLedgerCloseTime,
+        reply.body = JSON.stringify({ jsonrpc: "2.0", id, result: {
+          status: "NOT_FOUND", txHash: call.params.hash, latestLedger, latestLedgerCloseTime, oldestLedger, oldestLedgerCloseTime,
         } });
         evidence.faultHits++;
       }
     }
-    res.writeHead(response.status, { "content-type": "application/json" });
-    res.end(reply);
+    if (reply.type) res.setHeader("content-type", reply.type);
+    res.writeHead(reply.status);
+    res.end(reply.body);
   }
 
-  const server = createServer((req, res) => {
-    const work = forward(req, res).catch(() => {
-      evidence.problem = "The proxy could not observe a complete RPC exchange; check the upstream server.";
-      res.destroy();
+  function listener(api: "rpc" | "horizon") {
+    return createServer(tls, (req, res) => {
+      const work = forward(api, req, res).catch(() => {
+        evidence.problem = `The proxy could not observe a complete ${api} exchange; check the upstream server.`;
+        res.destroy();
+      });
+      active.add(work);
+      work.finally(() => active.delete(work));
     });
-    active.add(work);
-    work.finally(() => active.delete(work));
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Unable to bind the RPC proxy.");
+  }
+
+  async function listen(server: Server) {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Unable to bind the local proxy.");
+    return `https://127.0.0.1:${address.port}`;
+  }
 
   async function disarm() {
     while (active.size) await Promise.all(active);
     fault = "none";
   }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    submissions,
-    evidence,
-    disarm,
-    async close() {
-      server.close();
-      await disarm();
-      server.closeAllConnections();
-    },
-  };
+
+  const servers = [listener("rpc"), listener("horizon")];
+  async function close() {
+    for (const server of servers) server.close();
+    await disarm();
+    for (const server of servers) server.closeAllConnections();
+  }
+  try {
+    const [rpcUrl, horizonUrl] = await Promise.all(servers.map(listen));
+    return { rpcUrl, horizonUrl, submissions, evidence, disarm, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }

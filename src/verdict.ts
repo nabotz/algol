@@ -31,7 +31,7 @@ export function judge({ fault, faultHits, runs, paid, problem }: Evidence): {
   }
   if (problem) return { verdict: "UNKNOWN", reason: problem };
   if (fault !== "none" && !faultHits) {
-    return { verdict: "UNKNOWN", reason: `${fault} never took effect; check that the app uses STELLAR_RPC_URL.` };
+    return { verdict: "UNKNOWN", reason: `${fault} never took effect; check that the app uses STELLAR_RPC_URL or STELLAR_HORIZON_URL.` };
   }
   if (paid > 1) return { verdict: "DOUBLE_PAID", reason: "Multiple payments landed; reuse the signed transaction on retry." };
   if (paid === 1) {

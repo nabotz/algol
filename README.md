@@ -25,7 +25,11 @@ node dist/cli.js test --fault drop-send --json -- node examples/safe.mjs
 
 The first example builds a new payment on retry. The second saves the signed transaction and checks its hash first. Each trial creates two new accounts with Friendbot. No wallet or keys are needed.
 
-Replace `node examples/safe.mjs` with your own command using the [trial environment and exit codes](docs/PLAN.md). Omit `--fault` to run all four trials, or repeat it to select several. `--timeout` limits each run in seconds (default 120). `--rpc` selects the upstream Testnet RPC. The local proxy uses HTTP, so Stellar SDK clients need `allowHttp: true`.
+Replace `node examples/safe.mjs` with your own command using the [trial environment and exit codes](docs/PLAN.md). Omit `--fault` to run all four trials, or repeat it to select several. `--timeout` limits each run in seconds (default 120).
+
+Use `STELLAR_RPC_URL` for `new rpc.Server(...)` and `STELLAR_HORIZON_URL` for `new Horizon.Server(...)`. Both point to local HTTPS listeners. Node.js trusts the temporary certificate through `NODE_EXTRA_CA_CERTS` alongside any certificates you already configured. No `allowHttp` or system trust changes are needed.
+
+`--rpc` and `--horizon` select the upstream Testnet servers (defaults: `https://soroban-testnet.stellar.org` and `https://horizon-testnet.stellar.org`). Algol checks both networks before funding accounts. It verifies payments through RPC, even when the app submits through Horizon or uses both APIs.
 
 ## Related work
 
