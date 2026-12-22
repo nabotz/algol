@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { Keypair, rpc, xdr } from "@stellar/stellar-sdk";
+import { AlgolError } from "./errors.js";
 
 async function fund(address: string) {
   let status: number | undefined;
@@ -14,7 +15,7 @@ async function fund(address: string) {
     // A lost response can leave the account funded before our next attempt.
     if (response.ok || body.includes("createAccountAlreadyExist")) return;
   }
-  throw new Error(`Testnet Friendbot funding failed (${status ?? "no response"}); try again later.`);
+  throw new AlgolError(`Testnet Friendbot funding failed (${status ?? "no response"}); try again later.`);
 }
 
 function accountKey(key: Keypair) {
@@ -32,7 +33,7 @@ export async function snapshot(server: rpc.Server, payer: xdr.LedgerKey, minLedg
     }
     await sleep(1_000);
   } while (Date.now() < deadline);
-  throw new Error("RPC did not reach the required ledger or could not read the funded accounts.");
+  throw new AlgolError("RPC did not reach the required ledger or could not read the funded accounts.");
 }
 
 export type Accounts = {

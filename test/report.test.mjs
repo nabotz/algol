@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { prepareReport } from "../dist/report.js";
+
+function folder(t) {
+  const dir = mkdtempSync(resolve("algol-report-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("invalid options replace stale results without treating command arguments as Algol flags", (t) => {
+  const dir = folder(t);
+  const file = join(dir, "report.html");
+  const other = join(dir, "other.html");
+  writeFileSync(file, "old result");
+  writeFileSync(other, "untouched");
+  const { status } = spawnSync(process.execPath, ["dist/cli.js", "test", "--report", file,
+    "--timeout", "0", "--", "node", "--report", other]);
+  assert.equal(status, 2);
+  const html = readFileSync(file, "utf8");
+  assert.match(html, /--timeout must be a positive number/);
+  assert.doesNotMatch(html, /old result|other\.html/);
+  assert.equal(readFileSync(other, "utf8"), "untouched");
+});
+
+test("an incomplete report keeps both payments in a completed transaction and escapes the reason", async (t) => {
+  const file = join(folder(t), "partial.html");
+  const save = await prepareReport(file);
+  const payment = { hash: "a".repeat(64), ledger: 123, at: "2026-01-01T00:00:00Z" };
+  await save([{
+    fault: "none", verdict: "DOUBLE_PAID", reason: "Check <payment> & retry.", amount: "10.0000000",
+    runs: [{ exitCode: 0, timedOut: false }], events: [], payments: [payment, payment],
+  }], "Testnet Friendbot funding failed (429); try again later.");
+  const html = readFileSync(file, "utf8");
+  assert.match(html, /incomplete/i);
+  assert.match(html, /Friendbot funding failed \(429\)/);
+  assert.match(html, /2 payments, 20 XLM/);
+  assert.equal(html.split(`href="https://stellar.expert/explorer/testnet/tx/${payment.hash}"`).length - 1, 2);
+  assert.match(html, /Check &lt;payment&gt; &amp; retry\./);
+});

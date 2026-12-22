@@ -3,6 +3,7 @@ import { request as httpRequest, type IncomingMessage, type ServerResponse } fro
 import { createServer, request as httpsRequest, type Server, type ServerOptions } from "node:https";
 import { text } from "node:stream/consumers";
 import type { rpc } from "@stellar/stellar-sdk";
+import { AlgolError } from "./errors.js";
 import { horizonProblem, horizonRefused } from "./horizon.js";
 import { decode, resolveSubmission, type Submission } from "./ledger.js";
 import type { Fault, Run } from "./verdict.js";
@@ -155,7 +156,7 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Unable to bind the local proxy.");
+    if (!address || typeof address === "string") throw new AlgolError("Unable to bind the local proxy.");
     return `https://127.0.0.1:${address.port}`;
   }
 
