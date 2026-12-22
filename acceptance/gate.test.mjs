@@ -112,6 +112,36 @@ describe("gate 001 on Testnet", { concurrency: 4 }, () => {
     assert.equal(code, 2);
   });
 
+  test("a reply that the app stopped waiting for is a lost reply", LIVE, async () => {
+    const { code, trial } = await runTrial("drop-send", [...PAY, "impatient"]);
+    assert.equal(trial.verdict, "DOUBLE_PAID", trial.reason);
+    assert.equal(trial.paid, 2);
+    assert.ok(trial.faultHits >= 1);
+    assert.notEqual(trial.runs[0].exitCode, 0);
+    assert.equal(code, 1);
+    await assertLedgerAgrees(trial);
+  });
+
+  test("a leftover background process cannot hang Algol", { timeout: 90_000 }, async () => {
+    const { code, trial } = await runTrial("none", [...PAY, "leftover"], { options: ["--timeout", "5"] });
+    assert.equal(trial.verdict, "UNKNOWN");
+    assert.deepEqual(trial.runs, [{ exitCode: null, timedOut: true }]);
+    assert.equal(code, 2);
+  });
+
+  test("npm can be used as the command, also on Windows", LIVE, async () => {
+    const { trial } = await runTrial("none", ["npm", "--version"]);
+    assert.deepEqual(trial.runs, [{ exitCode: 0, timedOut: false }]);
+    assert.equal(trial.verdict, "FALSE_SUCCESS");
+  });
+
+  test("arguments reach the command unchanged", LIVE, async () => {
+    const odd = 'two words & "quotes" %PATH% ^';
+    const check = `process.exit(process.argv[1] === ${JSON.stringify(odd)} ? 7 : 8)`;
+    const { trial } = await runTrial("none", ["node", "-e", check, odd]);
+    assert.equal(trial.runs[0].exitCode, 7);
+  });
+
   test("a command that hangs is stopped and is UNKNOWN", LIVE, async () => {
     const hang = ["node", "-e", "setInterval(() => {}, 1000)"];
     const { code, trial } = await runTrial("none", hang, { options: ["--timeout", "5"] });

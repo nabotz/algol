@@ -1,0 +1,86 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { extractBaseAddress, FeeBumpTransaction, Networks, rpc, TransactionBuilder, type xdr } from "@stellar/stellar-sdk";
+import { snapshot, type Accounts } from "./accounts.js";
+
+export const amount = "10.0000000";
+export type Submission = {
+  hash: string;
+  maxTime: number;
+  accepted: boolean;
+  receipt?: rpc.Api.GetTransactionResponse;
+};
+
+export function decode(envelope: string | xdr.TransactionEnvelope) {
+  const tx = TransactionBuilder.fromXdr(envelope, Networks.TESTNET);
+  const hash = Buffer.from(tx.hash()).toString("hex");
+  return { hash, tx: tx instanceof FeeBumpTransaction ? tx.innerTransaction : tx };
+}
+
+export function provesAbsence(result: rpc.Api.GetTransactionResponse, startLedger: number, maxTime: number) {
+  return result.status === "NOT_FOUND" && maxTime > 0 && result.oldestLedger <= startLedger
+    && result.latestLedger >= startLedger && Number(result.latestLedgerCloseTime) > maxTime;
+}
+
+export async function resolveSubmission(server: rpc.Server, sub: Submission, startLedger: number, deadline: number) {
+  while (!sub.receipt && Date.now() < deadline) {
+    const result = await server.getTransaction(sub.hash);
+    if (result.status !== "NOT_FOUND" || provesAbsence(result, startLedger, sub.maxTime)) {
+      sub.receipt = result;
+    } else {
+      await sleep(1_000);
+    }
+  }
+  return sub.receipt;
+}
+
+export async function inspect(
+  server: rpc.Server,
+  { payer, recipient, payerKey, before }: Accounts,
+  submissions: Iterable<Submission>,
+  timeout: number,
+) {
+  const source = payer.publicKey();
+  const txHashes: string[] = [];
+  let finalLedger = before.ledger;
+  let landed = 0n;
+  let problem: string | undefined;
+  const deadline = Date.now() + timeout;
+  try {
+    for (const sub of submissions) {
+      if (!sub.accepted) continue;
+      const result = await resolveSubmission(server, sub, before.ledger, deadline);
+      if (!result) {
+        problem = `Check ${sub.hash} again; its outcome is still unknown.`;
+        continue;
+      }
+      finalLedger = Math.max(finalLedger, result.latestLedger);
+      if (result.status === "NOT_FOUND") continue;
+
+      // Count from the ledger envelope, not from a send reply or the app's logs.
+      const { tx, hash } = decode(result.envelopeXdr);
+      if (hash !== sub.hash) throw new Error("RPC returned a different transaction");
+      if (extractBaseAddress(tx.source) === source) landed++;
+      if (result.status === "FAILED") continue;
+      for (const op of tx.operations) {
+        if (extractBaseAddress(op.source ?? tx.source) !== source) continue;
+        if (op.type === "bumpSequence" || op.type === "invokeHostFunction") {
+          problem = `Run the trial with classic payments only; ${op.type} is unsupported.`;
+        }
+        if (!("destination" in op) || extractBaseAddress(op.destination) !== recipient) continue;
+        if (op.type === "payment" && op.asset.isNative() && op.amount === amount) {
+          txHashes.push(hash);
+        } else {
+          problem = `Check the transfer type, asset and amount; expected a payment of ${amount} XLM.`;
+        }
+      }
+    }
+    const after = await snapshot(server, payerKey, finalLedger);
+    finalLedger = after.ledger;
+    if (after.sequence - before.sequence !== landed) {
+      problem = "The payer sequence does not match observed transactions; route every submission through the proxy.";
+    }
+  } catch {
+    problem = "RPC could not verify the ledger evidence; check the transactions before retrying.";
+  }
+  return { paid: txHashes.length, txHashes, finalLedger, problem };
+}

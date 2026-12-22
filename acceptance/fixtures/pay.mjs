@@ -4,6 +4,9 @@
 //   two-ops       pays twice inside one transaction
 //   wrong-amount  pays half of the amount
 //   stubborn      pays once, but says "failed" on every run
+//   impatient     gives up on sendTransaction after half a second, builds a new payment every run
+//   leftover      exits at once, but leaves a process behind that keeps the output open
+import { spawn } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Asset, BASE_FEE, Keypair, Operation, TransactionBuilder, rpc } from "@stellar/stellar-sdk";
@@ -13,7 +16,7 @@ const env = process.env;
 const direct = "https://soroban-testnet.stellar.org";
 const payer = Keypair.fromSecret(env.STELLAR_SECRET);
 
-async function pay(url, amounts) {
+async function pay(url, amounts, sendTimeout = 0) {
   const server = new rpc.Server(url, { allowHttp: true });
   const builder = new TransactionBuilder(await server.getAccount(payer.publicKey()), {
     fee: BASE_FEE,
@@ -26,7 +29,9 @@ async function pay(url, amounts) {
   }
   const tx = builder.setTimeout(60).build();
   tx.sign(payer);
+  server.httpClient.defaults.timeout = sendTimeout;
   const { hash } = await server.sendTransaction(tx);
+  server.httpClient.defaults.timeout = 0;
   for (let i = 0; i < 60; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const { status } = await server.getTransaction(hash);
@@ -50,4 +55,9 @@ else if (mode === "stubborn") {
     writeFileSync(marker, "");
   }
   process.exitCode = 1;
+} else if (mode === "impatient") await pay(env.STELLAR_RPC_URL, [full], 500);
+else if (mode === "leftover") {
+  const wait = ["-e", "setTimeout(() => {}, 120_000)"];
+  spawn(process.execPath, wait, { stdio: "inherit", detached: true, windowsHide: true }).unref();
+  process.exit(0);
 } else throw new Error(`unknown mode: ${mode}`);

@@ -10,7 +10,7 @@ The first users are developers who already run payout code on Stellar. New code 
 
 1. Create a new payer and a new recipient on Testnet with Friendbot. Retry a failed funding request, then wait until the chosen RPC server can read both accounts. Only then record the payer's sequence number and the current ledger.
 2. Start a local proxy in front of Stellar RPC and arm one fault.
-3. Run the user's command. Exit code 0 means the app says "paid". A nonzero exit code means the app says "failed". A run that hangs past its time limit, is killed or cannot start says nothing at all: stop its whole process tree and report `UNKNOWN`.
+3. Run the user's command. Exit code 0 means the app says "paid". A nonzero exit code means the app says "failed". A run that hangs past its time limit, is killed or cannot start says nothing at all: stop its whole process tree and report `UNKNOWN`. A run is finished when the command has exited and its output is closed. Algol itself never waits much longer than the limit, even when a leftover process cannot be stopped.
 4. Let requests that are still inside the proxy finish, then disarm the fault.
 5. If the app said "failed", run the same command once more. This stands for a person pressing retry, a queue or a cron job. If the app said "paid", do not run it again: a second payment would be our fault, not the app's.
 6. Count the payments on the ledger and give a verdict.
@@ -32,7 +32,7 @@ The command receives these environment variables:
 |---|---|
 | `none` | Nothing. This is the control |
 | `drop-before` | Every `sendTransaction` connection is cut before it is forwarded |
-| `drop-send` | `sendTransaction` is forwarded. If the server answers `PENDING` or `DUPLICATE`, the proxy waits until the transaction is in a ledger, then cuts the connection. `ERROR` and `TRY_AGAIN_LATER` pass through unchanged. The wait has a limit |
+| `drop-send` | `sendTransaction` is forwarded. If the server answers `PENDING` or `DUPLICATE`, the proxy waits until the transaction is in a ledger, then cuts the connection. `ERROR` and `TRY_AGAIN_LATER` pass through unchanged. The wait has a limit. If the app stops waiting first, its reply is lost just the same, so that counts as the fault taking effect once the transaction has landed |
 | `hide-status` | `sendTransaction` works, but `getTransaction` answers `NOT_FOUND` for every hash seen in this trial |
 
 A fault stays active for the whole first run, not for a single request, because many apps resend a few times before they give up.
