@@ -114,7 +114,7 @@ node ../algol/dist/cli.js test --report report.html -- node pay.mjs
 
 Open `report.html` in your project. Check the `none` trial first: can your script pay without a fault?
 
-**Issued assets.** Use `--asset CODE` with 1 to 12 letters or digits. `XLM` means native lumens. For any other code, Algol creates a fresh issuer for each trial, sets up both trustlines and gives the payer 10,000 units.
+**Issued assets.** Use `--asset CODE` with 1 to 12 letters or digits. `XLM` and `native` mean native lumens in any letter case. For any other code, Algol creates a fresh issuer for each trial, sets up both trustlines and gives the payer 10,000 units.
 
 ```sh
 node ../algol/dist/cli.js test --asset USDC -- node pay.mjs

@@ -33,6 +33,7 @@ function options(args: string[]) {
   if (!/^[A-Za-z0-9]{1,12}$/.test(values.asset)) {
     throw new AlgolError("--asset must be 1 to 12 letters or digits.");
   }
+  if (/^(xlm|native)$/i.test(values.asset)) values.asset = "XLM";
   const timeout = Number(values.timeout) * 1_000;
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2_147_483_647) {
     throw new AlgolError("--timeout must be a positive number of seconds within the Node timer range.");
