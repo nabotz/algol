@@ -32,8 +32,8 @@ test("a matching payment next to the same code from another issuer is UNKNOWN", 
   const result = judge({ ...evidence, fault: "none", faultHits: 0, runs: [{ exitCode: 0, timedOut: false }] });
   assert.equal(result.verdict, "UNKNOWN");
   assert.deepEqual(evidence.txHashes, [hash]);
-  assert.match(result.reason, /10\.0000000 USDC/);
-  assert.match(result.reason, /STELLAR_ASSET_ISSUER/);
+  assert.match(result.reason, /one payment of 10\.0000000 USDC from the payer/);
+  assert.match(result.reason, /type, asset and amount.*STELLAR_ASSET_ISSUER/);
 });
 
 const horizon = new URL("https://horizon.invalid/");

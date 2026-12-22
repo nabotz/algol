@@ -73,7 +73,7 @@ export async function inspect(
           const at = new Date(result.createdAt * 1_000).toISOString().replace(".000Z", "Z");
           payments.push({ hash, ledger: result.ledger, at });
         } else {
-          problem = `Expected a payment from the payer of ${amount} ${asset.code}.`
+          problem = `Expected one payment of ${amount} ${asset.code} from the payer. Check the transfer type, asset and amount.`
             + (asset.isNative() ? "" : " Use STELLAR_ASSET_ISSUER for the test asset.");
         }
       }
