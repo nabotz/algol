@@ -4,6 +4,8 @@
 
 Algol tests what your Stellar payout code does when a reply gets lost or the app crashes. It runs your command on Testnet, retries it after a failure or a simulated crash, and checks how many times the recipient was paid.
 
+**Who it's for:** developers whose servers send money on Stellar: payroll, withdrawals, refunds, rewards or other payouts. Run it before a release, in CI and after an SDK upgrade.
+
 ![Algol report: the app said “Failed, then paid” after a lost reply. The ledger shows two payments totalling 20 XLM instead of 10.](docs/images/report.png)
 
 ## The problem

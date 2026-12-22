@@ -74,7 +74,8 @@ describe("README", () => {
   });
 });
 
-test("How to run holds the setup, the variables and one demo command", () => {
+test("the README says who it is for and how to run it", () => {
+  assert.match(readme, /^\*\*Who it's for:\*\* /m);
   const [, section] = /^## How to run\n([\s\S]*?)^## /m.exec(readme) ?? assert.fail("there is no section called How to run");
   const [setup, demo] = [...section.matchAll(/```sh\n([\s\S]*?)```/g)].map(([, text]) => text.trim().split("\n"));
   assert.deepEqual(setup, ["git clone https://github.com/nabotz/algol.git", "cd algol", "npm ci"]);

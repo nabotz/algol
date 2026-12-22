@@ -17,6 +17,7 @@ The README also says that an app can pass `drop-send` and still pay twice after 
 
 - Do not make the README longer than it is now, apart from the late example and the sentence in 5. Cut something that says the same thing twice instead.
 - Every command that is followed by its output must really print those verdicts.
+- The README still says who Algol is for, near the top.
 
 ## Done when
 
