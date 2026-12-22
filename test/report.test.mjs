@@ -32,13 +32,17 @@ test("a double payment still leads the report when the control never paid", asyn
   const failed = { exitCode: 1, timedOut: false };
   const payment = { hash: "b".repeat(64), ledger: 123, at: "2026-01-01T00:00:00Z" };
   await save([{
-    fault: "none", verdict: "NOT_PAID", reason: "Check the setup.", amount: "10.0000000",
+    fault: "none", verdict: "NOT_PAID", reason: "Check the setup.", amount: "10.0000000", asset: "USDC:issuer1",
     runs: [failed, failed], events: [], payments: [],
   }, {
-    fault: "drop-send", verdict: "DOUBLE_PAID", reason: "Multiple payments landed.", amount: "10.0000000",
+    fault: "drop-send", verdict: "DOUBLE_PAID", reason: "Multiple payments landed.", amount: "10.0000000", asset: "USDC:issuer2",
     runs: [failed, { exitCode: 0, timedOut: false }], events: [], payments: [payment, payment],
   }]);
-  assert.match(readFileSync(file, "utf8"), /<h1>[^<]*pay twice/i);
+  const html = readFileSync(file, "utf8");
+  assert.match(html, /<h1>[^<]*pay twice/i);
+  assert.match(html, /20 USDC instead of 10 USDC/);
+  assert.match(html, /2 payments, 20 USDC/);
+  assert.doesNotMatch(html, /issuer1|issuer2|XLM/);
 });
 
 test("an incomplete report keeps both payments in a completed transaction and escapes the reason", async (t) => {
@@ -46,7 +50,7 @@ test("an incomplete report keeps both payments in a completed transaction and es
   const save = await prepareReport(file);
   const payment = { hash: "a".repeat(64), ledger: 123, at: "2026-01-01T00:00:00Z" };
   await save([{
-    fault: "none", verdict: "DOUBLE_PAID", reason: "Check <payment> & retry.", amount: "10.0000000",
+    fault: "none", verdict: "DOUBLE_PAID", reason: "Check <payment> & retry.", amount: "10.0000000", asset: "XLM",
     runs: [{ exitCode: 0, timedOut: false }], events: [], payments: [payment, payment],
   }], "Testnet Friendbot funding failed (429); try again later.");
   const html = readFileSync(file, "utf8");

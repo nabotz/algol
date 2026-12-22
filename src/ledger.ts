@@ -1,6 +1,7 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { extractBaseAddress, FeeBumpTransaction, Networks, rpc, TransactionBuilder, type xdr } from "@stellar/stellar-sdk";
 import { snapshot, type Accounts } from "./accounts.js";
+import { AlgolError } from "./errors.js";
+import { poll } from "./poll.js";
 
 export const amount = "10.0000000";
 export type Payment = { hash: string; ledger: number; at: string };
@@ -23,12 +24,12 @@ export function provesAbsence(result: rpc.Api.GetTransactionResponse, startLedge
 }
 
 export async function resolveSubmission(server: rpc.Server, sub: Submission, startLedger: number, deadline: number) {
-  while (!sub.receipt && Date.now() < deadline) {
-    const result = await server.getTransaction(sub.hash);
+  if (sub.receipt) return sub.receipt;
+  const replies = poll(deadline, async () => sub.receipt ?? server.getTransaction(sub.hash));
+  for await (const result of replies) {
     if (result.status !== "NOT_FOUND" || provesAbsence(result, startLedger, sub.maxTime)) {
       sub.receipt = result;
-    } else {
-      await sleep(1_000);
+      break;
     }
   }
   return sub.receipt;
@@ -36,7 +37,7 @@ export async function resolveSubmission(server: rpc.Server, sub: Submission, sta
 
 export async function inspect(
   server: rpc.Server,
-  { payer, recipient, payerKey, before }: Accounts,
+  { payer, recipient, payerKey, before, asset }: Accounts,
   submissions: Iterable<Submission>,
   timeout: number,
 ) {
@@ -51,7 +52,7 @@ export async function inspect(
       if (!sub.needsLookup) continue;
       const result = await resolveSubmission(server, sub, before.ledger, deadline);
       if (!result) {
-        problem = `Check ${sub.hash} again; its outcome is still unknown.`;
+        problem = `RPC could not confirm the outcome of ${sub.hash} in time. Check the transaction before retrying.`;
         continue;
       }
       finalLedger = Math.max(finalLedger, result.latestLedger);
@@ -59,30 +60,31 @@ export async function inspect(
 
       // Count from the ledger envelope, not from a send reply or the app's logs.
       const { tx, hash } = decode(result.envelopeXdr);
-      if (hash !== sub.hash) throw new Error("RPC returned a different transaction");
+      if (hash !== sub.hash) throw new AlgolError("RPC returned a different transaction. Check the ledger before retrying.");
       if (extractBaseAddress(tx.source) === source) landed++;
       if (result.status === "FAILED") continue;
       for (const op of tx.operations) {
-        if (extractBaseAddress(op.source ?? tx.source) !== source) continue;
-        if (op.type === "bumpSequence" || op.type === "invokeHostFunction") {
+        const fromPayer = extractBaseAddress(op.source ?? tx.source) === source;
+        if (fromPayer && (op.type === "bumpSequence" || op.type === "invokeHostFunction")) {
           problem = `Run the trial with classic payments only; ${op.type} is unsupported.`;
         }
         if (!("destination" in op) || extractBaseAddress(op.destination) !== recipient) continue;
-        if (op.type === "payment" && op.asset.isNative() && op.amount === amount) {
+        if (fromPayer && op.type === "payment" && op.asset.equals(asset) && op.amount === amount) {
           const at = new Date(result.createdAt * 1_000).toISOString().replace(".000Z", "Z");
           payments.push({ hash, ledger: result.ledger, at });
         } else {
-          problem = `Check the transfer type, asset and amount; expected a payment of ${amount} XLM.`;
+          problem = `Expected one payment of ${amount} ${asset.code} from the payer. Check the transfer type, asset and amount.`
+            + (asset.isNative() ? "" : " Use STELLAR_ASSET_ISSUER for the test asset.");
         }
       }
     }
     const after = await snapshot(server, payerKey, finalLedger);
     finalLedger = after.ledger;
     if (after.sequence - before.sequence !== landed) {
-      problem = "The payer sequence does not match observed transactions; route every submission through the proxy.";
+      problem ??= "The payer sequence does not match observed transactions; route every submission through the proxy.";
     }
-  } catch {
-    problem = "RPC could not verify the ledger evidence; check the transactions before retrying.";
+  } catch (error) {
+    problem = error instanceof AlgolError ? error.message : "RPC could not verify the ledger evidence; check the transactions before retrying.";
   }
   return { paid: payments.length, txHashes: payments.map((p) => p.hash), payments, finalLedger, problem };
 }

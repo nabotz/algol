@@ -97,7 +97,9 @@ Omit `--fault` to run all four, or repeat it to select several. Each trial gets 
 | `STELLAR_NETWORK_PASSPHRASE` | Testnet passphrase for signing |
 | `STELLAR_SECRET` | Throwaway payer's signing key. Never log it. |
 | `STELLAR_DESTINATION` | Recipient account |
-| `STELLAR_AMOUNT` | Amount in XLM |
+| `STELLAR_AMOUNT` | Amount in the selected asset |
+| `STELLAR_ASSET_CODE` | Asset code (`XLM` by default) |
+| `STELLAR_ASSET_ISSUER` | This trial's issuer account, absent for XLM |
 | `STATE_DIR` | Empty directory shared with the retry, deleted after the trial |
 
 Exit `0` for “paid” or nonzero for “failed”. Only on failure does Algol retry the command once without the fault. `--timeout` limits each run in seconds (default `120`).
@@ -111,6 +113,21 @@ node ../algol/dist/cli.js test --report report.html -- node pay.mjs
 ```
 
 Open `report.html` in your project. Check the `none` trial first: can your script pay without a fault?
+
+**Issued assets.** Use `--asset CODE` with 1 to 12 letters or digits. `XLM` and `native` mean native lumens in any letter case. For any other code, Algol creates a fresh issuer for each trial, sets up both trustlines and gives the payer 10,000 units.
+
+```sh
+node ../algol/dist/cli.js test --asset USDC -- node pay.mjs
+```
+
+This is a test token, **not Circle's USDC**. A fixed issuer won't match. With `Asset` from `@stellar/stellar-sdk`, use the trial's configuration in your payment:
+
+```js
+const { STELLAR_ASSET_CODE: code, STELLAR_ASSET_ISSUER: issuer } = process.env;
+const asset = code === "XLM" ? Asset.native() : new Asset(code, issuer);
+```
+
+The HTML report shows the code. Each trial in `--json` identifies the full `asset` as `XLM` or `CODE:ISSUER`.
 
 **Scheduled job.** Run one tick of the scheduler. This [test command](examples/cron/test.mjs) starts a [server](examples/cron/server.mjs) and queues a payment on the first run only. It calls `/cron` once per run and exits `0` only if the server says it paid. Try it from the same folder to see why requeuing the payment with a new transaction is risky:
 
@@ -199,7 +216,7 @@ Schedule a run too. A network upgrade can change what an old SDK can read. On Te
 
 ## Limits
 
-- `algol test` runs on Testnet only. It expects one classic XLM payment per command, not other assets or smart contract payments. It retries at most once.
+- `algol test` runs on Testnet only. It expects one classic payment in XLM or one test asset per run. It doesn't test path payments, claimable balances, smart contract transfers or assets that require issuer approval. It retries at most once.
 - Only Node.js trusts the proxy's temporary certificate automatically via `NODE_EXTRA_CA_CERTS`. For other runtimes, configure the client to trust that file.
 - A pass covers only the trials you ran. Passing all four isn't an audit.
 
