@@ -119,6 +119,16 @@ describe("report", { concurrency: 4 }, () => {
     assert.deepEqual(trial.txHashes, [blocked.hash]);
   });
 
+  test("a control that never paid is not good news", LIVE, async () => {
+    const { code, html, json } = await report("control.html", ["none"], ["node", "-e", "process.exit(1)"]);
+    const [trial] = json.trials;
+    assert.deepEqual([trial.verdict, code], ["NOT_PAID", 2]);
+    assert.match(trial.reason, /even without a fault/i);
+    assert.ok(trialText(html, "none").includes(trial.reason));
+    assert.match(textOf(html), /never paid/i);
+    assert.doesNotMatch(textOf(html), /no double payment was seen/i);
+  });
+
   test("missing evidence is not shown as a pass, and the command stays private", LIVE, async () => {
     const { code, html } = await report("unknown.html", ["drop-send"], ["node", "-e", "/* private-token-123 */"]);
     assert.equal(code, 2);

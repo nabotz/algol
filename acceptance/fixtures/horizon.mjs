@@ -7,6 +7,7 @@
 //   underfunded  sends more than the account has, so the payment fails on the ledger
 //   refused      uses a wrong sequence number, so the transaction never reaches a ledger
 //   rpc          pays once through RPC, also without allowHttp
+//   gives-up     tries once, and never again after a failure
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -74,6 +75,12 @@ const modes = {
   underfunded: async () => horizon.submitTransaction(await build({ amount: "1000000" })),
   refused: async () => horizon.submitTransaction(await build({ skip: 5n, seconds: 600 })),
   rpc: payOverRpc,
+  "gives-up": async () => {
+    const marker = join(env.STATE_DIR, "tried");
+    if (existsSync(marker)) throw new Error("not trying again");
+    writeFileSync(marker, "");
+    await horizon.submitTransaction(await build());
+  },
 };
 
 try {
