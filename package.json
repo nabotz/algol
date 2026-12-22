@@ -9,7 +9,11 @@
   "bin": {
     "algol": "dist/cli.js"
   },
+  "files": [
+    "dist/*.js"
+  ],
   "scripts": {
+    "prepare": "npm run build",
     "build": "tsc",
     "test": "node --test test/*.test.mjs"
   },
