@@ -2,7 +2,7 @@
 
 ## What Algol answers
 
-After a network failure, did this app pay the recipient exactly once, and does the app know it?
+After a network failure or a crash, did this app pay the recipient exactly once, and does the app know it?
 
 The first users are developers who already run payout code on Stellar. New code written by strong AI models often avoids this bug, so existing code is the main target.
 
@@ -10,9 +10,9 @@ The first users are developers who already run payout code on Stellar. New code 
 
 1. Create a new payer and a new recipient on Testnet with Friendbot. Retry a failed funding request, then wait until the chosen RPC server can read both accounts. Only then record the payer's sequence number and the current ledger.
 2. Start a local proxy in front of Stellar RPC and arm one fault.
-3. Run the user's command. Exit code 0 means the app says "paid". A nonzero exit code means the app says "failed". A run that hangs past its time limit, is killed or cannot start says nothing at all: stop its whole process tree and report `UNKNOWN`. A run is finished when the command has exited and its output is closed. Algol itself never waits much longer than the limit, even when a leftover process cannot be stopped.
-4. Let requests that are still inside the proxy finish, then disarm the fault.
-5. If the app said "failed", run the same command once more. This stands for a person pressing retry, a queue or a cron job. If the app said "paid", do not run it again: a second payment would be our fault, not the app's.
+3. Run the user's command. Exit code 0 means the app says "paid". A nonzero exit code means the app says "failed". A run that hangs past its time limit, is killed unexpectedly or cannot start says nothing at all: stop its whole process tree and report `UNKNOWN`. Normally the command must exit and its output must close. After Algol deliberately stops it under `crash`, wait only for the command to exit: a detached process may still hold its output open.
+4. Let requests that are still inside the proxy finish, then disarm the fault. Under `crash`, wait for every accepted submission to reach a ledger, with the same limit as `drop-send`. If the command didn't stop or a submission didn't land in time, the trial is `UNKNOWN` regardless of the next run.
+5. If the app said "failed" or Algol stopped it under `crash`, run the same command once more without a fault. This stands for a person pressing retry, a queue, a cron job or a supervisor restarting the app. If the app said "paid", even just as Algol tried to stop it, do not run it again: a second payment would be our fault, not the app's.
 6. Count the payments on the ledger and give a verdict.
 
 The command receives these environment variables:
@@ -35,6 +35,7 @@ The command receives these environment variables:
 | `drop-before` | Every `sendTransaction` connection is cut before it is forwarded |
 | `drop-send` | `sendTransaction` is forwarded. If the server answers `PENDING` or `DUPLICATE`, the proxy waits until the transaction is in a ledger, then cuts the connection. `ERROR` and `TRY_AGAIN_LATER` pass through unchanged. The wait has a limit. If the app stops waiting first, its reply is lost just the same, so that counts as the fault taking effect once the transaction has landed |
 | `hide-status` | `sendTransaction` works, but `getTransaction` answers `NOT_FOUND` for every hash seen in this trial |
+| `crash` | Forward submissions over RPC or Horizon as for `drop-send`. On the first acceptance, stop the command and its process tree immediately, without replying or closing the connection first. Refusals pass through. If the command has already exited, keep its answer. Count one hit once the command is gone and all accepted transactions have landed |
 
 A fault stays active for the whole first run, not for a single request, because many apps resend a few times before they give up.
 
@@ -63,7 +64,7 @@ The verdict is `UNKNOWN` in at least these cases:
 - The payer's final sequence number is not explained by the distinct transactions that the proxy saw and that reached a ledger, failed ones included. Some traffic went around the proxy, or the app used an operation Algol does not support yet, such as `bumpSequence`.
 - A fault was armed but never took effect. For `drop-send`, that means no reply was cut after a transaction had landed.
 - A transaction is still unresolved when the time limit ends.
-- A run did not finish on its own.
+- A run did not finish on its own, except for the deliberate stop under `crash`.
 
 Setup errors, such as a refused network, also exit with 2.
 

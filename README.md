@@ -2,7 +2,7 @@
 
 **It looked like one payment. The ledger saw two.**
 
-Algol tests what your Stellar payout code does when a reply gets lost. It runs your command on Testnet, retries it if it reports failure, and checks how many times the recipient was paid.
+Algol tests what your Stellar payout code does when a reply gets lost or the app crashes. It runs your command on Testnet, retries it after a failure or a simulated crash, and checks how many times the recipient was paid.
 
 ![Algol report: the app said “Failed, then paid” after a lost reply. The ledger shows two payments totalling 20 XLM instead of 10.](docs/images/report.png)
 
@@ -83,8 +83,11 @@ sequenceDiagram
 | `drop-before` | The connection breaks before Stellar receives the submission. |
 | `drop-send` | The transaction reaches the ledger but the connection breaks before the reply arrives. |
 | `hide-status` | The result isn't visible yet. Lookups return `NOT_FOUND` or Horizon `404`. A synchronous Horizon submission times out with `504`. |
+| `crash` | A deploy, out-of-memory kill or power cut stops the app just as Stellar accepts the transaction. Algol stops the command and its children before returning a reply, waits for the ledger, then starts the command again. |
 
-Omit `--fault` to run all four, or repeat it to select several. Each trial gets fresh accounts. `--rpc` and `--horizon` select the upstream servers. Algol checks that both are on Testnet and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
+An app can pass `drop-send` by saving the hash in its error handler. A crash gives that handler no chance to run. Save the signed transaction **before** sending it so the next run can [reuse it](#fix-a-double-payment).
+
+Omit `--fault` to run all five, or repeat it to select several. Each trial gets fresh accounts. `--rpc` and `--horizon` select the upstream servers. Algol checks that both are on Testnet and verifies payments through RPC. See the [trial rules](docs/PLAN.md).
 
 ## Test your own app
 
@@ -100,7 +103,7 @@ Omit `--fault` to run all four, or repeat it to select several. Each trial gets 
 | `STELLAR_AMOUNT` | Amount in XLM |
 | `STATE_DIR` | Empty directory shared with the retry, deleted after the trial |
 
-Exit `0` for “paid” or nonzero for “failed”. Only on failure does Algol retry the command once without the fault. `--timeout` limits each run in seconds (default `120`).
+Exit `0` for “paid” or nonzero for “failed”. Algol runs the command once more without a fault if it reports failure or Algol stops it under `crash`. It never retries after exit `0`. `--timeout` limits each run in seconds (default `120`).
 
 Run these commands **from your project's root** with your app's dependencies installed. Replace `node pay.mjs` after `--` with your command. Skip `git clone` if you already have Algol at `../algol`.
 
@@ -201,7 +204,8 @@ Schedule a run too. A network upgrade can change what an old SDK can read. On Te
 
 - `algol test` runs on Testnet only. It expects one classic XLM payment per command, not other assets or smart contract payments. It retries at most once.
 - Only Node.js trusts the proxy's temporary certificate automatically via `NODE_EXTRA_CA_CERTS`. For other runtimes, configure the client to trust that file.
-- A pass covers only the trials you ran. Passing all four isn't an audit.
+- `crash` targets the command and its process tree, not a separate service or container. A detached process can survive.
+- A pass covers only the trials you ran. Passing all five isn't an audit.
 
 ## Evidence
 
