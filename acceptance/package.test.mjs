@@ -1,7 +1,7 @@
 // Acceptance tests for task 006. Workers must not edit this folder.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
@@ -16,7 +16,7 @@ const npm = (args, cwd) => {
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 };
-const readme = readFileSync("README.md", "utf8");
+const readme = readFileSync("README.md", "utf8").replaceAll("\r\n", "\n");
 const prose = readme.replace(/```[\s\S]*?```/g, "");
 
 test("the package installs and holds only what a user needs", { timeout: 180_000 }, async () => {
@@ -90,10 +90,32 @@ describe("the cron example", { concurrency: 2 }, () => {
   });
 });
 
+test("the CI example works in somebody else's project", LIVE, () => {
+  const [, yaml] = /```ya?ml\n([\s\S]*?)```/.exec(readme);
+  const steps = [...yaml.matchAll(/^\s*- run: (.+)$/gm)].map(([, command]) => command);
+  // Only the address of Algol and the number of trials differ from what a reader would run.
+  assert.ok(steps.some((command) => command.includes("https://github.com/nabotz/algol")), "the example must fetch Algol");
+  assert.ok(steps.some((command) => command.endsWith(" -- node pay.mjs")), "the example must run the reader's own command");
+
+  const app = join(folder, "payout-app");
+  mkdirSync(app);
+  npm(["init", "-y"], app);
+  npm(["install", "--package-lock-only", "@stellar/stellar-sdk"], app);
+  copyFileSync("examples/safe.mjs", join(app, "pay.mjs"));
+  copyFileSync("examples/payment.mjs", join(app, "payment.mjs"));
+  for (const step of steps) {
+    const command = step.replace(/https:\/\/github\.com\/nabotz\/algol(\.git)?/, `"${process.cwd()}"`).replace(" -- ", " --fault none -- ");
+    const { status, stdout, stderr } = spawnSync(command, { cwd: app, encoding: "utf8", shell: true });
+    assert.equal(status, 0, `${command}\n${stdout}\n${stderr}`);
+  }
+  assert.ok(existsSync(join(app, /path: (\S+)/.exec(yaml)[1])), "the uploaded report does not exist");
+});
+
 test("CI runs on three systems with read-only rights", () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
   for (const word of ["ubuntu", "windows", "macos", "timeout-minutes", "contents: read", "workflow_dispatch"]) {
     assert.ok(workflow.includes(word), `${word} is missing`);
   }
   assert.doesNotMatch(workflow, /pull_request_target|secrets\./);
+  assert.match(workflow, /push:\s+branches: \[main\]/, "a push to a pull request would run everything twice");
 });

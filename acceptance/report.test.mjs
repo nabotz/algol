@@ -90,7 +90,7 @@ describe("report", { concurrency: 4 }, () => {
 
   test("a hidden status is one event with a count, also without --report", LIVE, async () => {
     const { trial } = await runTrial("hide-status", ["node", "acceptance/fixtures/lookups.mjs", "3"]);
-    assert.equal(trial.verdict, "PASS");
+    assert.equal(trial.verdict, "PASS", trial.reason);
     assert.deepEqual(steps(trial), ["1 run-started", "1 submitted", "1 status-hidden", "1 run-ended", "2 run-started", "2 run-ended"]);
     const [, submitted, hidden] = trial.events;
     assert.equal(submitted.api, "rpc");
@@ -102,7 +102,7 @@ describe("report", { concurrency: 4 }, () => {
   test("a 504 after the payment landed is a lost reply, and the run is the one that sent it", LIVE, async () => {
     const { json } = await report("504.html", ["hide-status"], NAIVE);
     const [trial] = json.trials;
-    assert.equal(trial.verdict, "DOUBLE_PAID");
+    assert.equal(trial.verdict, "DOUBLE_PAID", trial.reason);
     const lost = trial.events.filter((event) => event.type === "reply-lost");
     assert.deepEqual(lost.map(({ run, hash }) => [run, hash]), [[1, trial.txHashes[0]]]);
   });
@@ -110,7 +110,7 @@ describe("report", { concurrency: 4 }, () => {
   test("a blocked transaction is not-sent until the retry sends the same one", LIVE, async () => {
     const { json } = await report("before.html", ["drop-before"], ["node", "acceptance/fixtures/horizon.mjs", "safe"]);
     const [trial] = json.trials;
-    assert.equal(trial.verdict, "PASS");
+    assert.equal(trial.verdict, "PASS", trial.reason);
     assert.deepEqual(steps(trial), ["1 run-started", "1 not-sent", "1 run-ended", "2 run-started", "2 submitted", "2 run-ended"]);
     const [blocked] = trial.events.filter((event) => event.type === "not-sent");
     const [sent] = trial.events.filter((event) => event.type === "submitted");
