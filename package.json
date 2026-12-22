@@ -14,9 +14,11 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^17.5.0"
+    "@stellar/stellar-sdk": "^17.5.0",
+    "cross-spawn": "^7.1.2"
   },
   "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.20.8",
     "typescript": "~5.9.3"
   }
