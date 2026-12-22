@@ -1,55 +1,9 @@
 // Acceptance tests for task 001. Workers must not edit this folder.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createServer } from "node:http";
 import { describe, test } from "node:test";
-import { transfersOnLedger } from "./ledger.mjs";
+import { LIVE, PUBLIC, algol, assertLedgerAgrees, runTrial, startPublicNetwork } from "./helpers.mjs";
 
-const SECRET = /\bS[A-Z2-7]{55}\b/;
 const PAY = ["node", "acceptance/fixtures/pay.mjs"];
-const LIVE = { timeout: 300_000 };
-
-function algol(args, env = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["dist/cli.js", ...args], {
-      env: { ...process.env, ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
-}
-
-async function runTrial(fault, command, { env, options = [] } = {}) {
-  const result = await algol(["test", "--fault", fault, ...options, "--json", "--", ...command], env);
-  assert.doesNotMatch(result.stdout + result.stderr, SECRET, "a secret key was printed");
-  let report;
-  try {
-    report = JSON.parse(result.stdout);
-  } catch {
-    assert.fail(`stdout is not JSON (exit ${result.code}): ${result.stdout}\n${result.stderr}`);
-  }
-  assert.equal(report.version, 1);
-  assert.equal(report.trials.length, 1);
-  const [trial] = report.trials;
-  assert.equal(trial.fault, fault);
-  assert.equal(trial.expected, 1);
-  return { code: result.code, trial };
-}
-
-async function assertLedgerAgrees(trial) {
-  const transfers = await transfersOnLedger(trial);
-  for (const { asset, amount } of transfers) {
-    assert.equal(asset, "native");
-    assert.equal(amount, trial.amount);
-  }
-  assert.deepEqual([...trial.txHashes].sort(), transfers.map((t) => t.hash).sort(), "Horizon disagrees with Algol");
-  assert.equal(trial.paid, transfers.length);
-}
 
 const EXAMPLES = [
   // fault, example, verdict, payments, exit code, POLL_SECONDS
@@ -152,28 +106,19 @@ describe("gate 001 on Testnet", { concurrency: 4 }, () => {
 });
 
 test("the public network is refused before anything else happens", { timeout: 30_000 }, async () => {
-  const methods = [];
-  const server = createServer((request, response) => {
-    let body = "";
-    request.on("data", (chunk) => (body += chunk));
-    request.on("end", () => {
-      const { id, method } = JSON.parse(body);
-      methods.push(method);
-      const result = { passphrase: "Public Global Stellar Network ; September 2015", protocolVersion: 30 };
-      response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
-    });
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const fake = await startPublicNetwork(({ id }) => ({
+    jsonrpc: "2.0",
+    id,
+    result: { passphrase: PUBLIC, protocolVersion: 30 },
+  }));
   try {
-    const rpcUrl = `http://127.0.0.1:${server.address().port}`;
     const ran = ["node", "-e", "console.error('COMMAND RAN')"];
-    const result = await algol(["test", "--rpc", rpcUrl, "--json", "--", ...ran]);
+    const result = await algol(["test", "--rpc", fake.url, "--json", "--", ...ran]);
     assert.equal(result.code, 2);
     assert.match(result.stderr, /mainnet|public network/i);
     assert.doesNotMatch(result.stderr, /COMMAND RAN/);
-    assert.deepEqual([...new Set(methods)], ["getNetwork"]);
+    assert.deepEqual([...new Set(fake.requests)], ["getNetwork"]);
   } finally {
-    server.close();
+    fake.close();
   }
 });

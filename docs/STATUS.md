@@ -3,5 +3,6 @@
 | Task | State |
 |---|---|
 | [001 Gate: prove the core idea on Testnet](tasks/001-gate.md) | Passed on Testnet, 21 of 21 acceptance tests |
-| 002 Gate: run it against one app written by someone else | Next |
-| 003 Core, scanner, report and CI example | Only if both gates pass |
+| [002 Horizon, and no code change in the tested app](tasks/002-horizon.md) | In progress |
+| 003 Gate: run it against one app written by someone else | Waiting for 002 |
+| 004 Core, scanner, report and CI example | Only if both gates pass |

@@ -19,7 +19,8 @@ The command receives these environment variables:
 
 | Variable | Value |
 |---|---|
-| `STELLAR_RPC_URL` | The proxy |
+| `STELLAR_RPC_URL` | The proxy, for RPC |
+| `STELLAR_HORIZON_URL` | The proxy, for Horizon |
 | `STELLAR_NETWORK_PASSPHRASE` | The network's passphrase |
 | `STELLAR_SECRET` | The throwaway payer |
 | `STELLAR_DESTINATION` | The throwaway recipient |
@@ -77,8 +78,8 @@ Setup errors, such as a refused network, also exit with 2.
 
 RPC comes first, because Horizon is close to its end of life. A Horizon proxy follows only if the second gate needs it. The scanner needs account history, which RPC does not offer, so its data source stays behind a small interface.
 
-## Known open question
+## No code change in the tested app
 
-The Stellar SDK refuses a plain `http://` RPC address unless the app passes `allowHttp`. Our own examples pass it. An app written by someone else may not, so gate 002 has to choose between a small change in that app and a local certificate trusted through `NODE_EXTRA_CA_CERTS`.
+The Stellar SDK refuses a plain `http://` address unless the app passes `allowHttp`. Algol therefore serves HTTPS with a certificate made for that run, and the command trusts it through `NODE_EXTRA_CA_CERTS`. Checked with unmodified SDK 13.3 and 17.5 clients for both RPC and Horizon. The faults on Horizon are described in [task 002](tasks/002-horizon.md).
 
 Not planned: a dashboard, a database, user accounts, a smart contract, or a new payment SDK.
