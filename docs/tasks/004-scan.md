@@ -43,6 +43,7 @@ Deposit tags are the main source of false alarms. An exchange gives a customer o
   "from": "2026-12-01T00:00:00Z",
   "to": "2026-12-22T08:19:35Z",
   "reachedEnd": false,
+  "noisy": false,
   "findings": [
     {
       "level": "LIKELY",
@@ -62,6 +63,8 @@ Deposit tags are the main source of false alarms. An exchange gives a customer o
 - `asset` is `XLM` or `CODE:ISSUER`. `memo` is `null` without a memo. `recipient` is the muxed address if there is one.
 - `payments` has one entry per transaction, oldest first. `extra` is everything that was paid after the first transaction, exact to seven decimals. `gapSeconds` is the longest gap between neighbours in the finding.
 - Findings are sorted by level, `LIKELY` first, then newest first.
+- `noisy` is `true` when there are more than 5 `POSSIBLE` findings. A check of 24 random public accounts showed why: bots and accounts that send dust repeat small payments all day, so a quick repeat says little there. It can also mean that something went wrong many times. Hide nothing in the JSON, and explain both readings in the text.
+- The text shows every `LIKELY` finding but at most 10 `POSSIBLE` ones. Say how many were left out and that `--json` has them all.
 - Without `--json`, print the same facts for a person: how much was checked, over which period, whether older records were left unread, and for each finding what to compare. Say that a finding is a reason to look, not proof.
 - Exit codes: 0 nothing found, 1 at least one finding, 2 could not scan.
 - Memos and asset codes come from strangers. Never print control characters from them to a terminal.
