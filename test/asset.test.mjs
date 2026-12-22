@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Account, Asset, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import { setup } from "../dist/accounts.js";
+import { setup, snapshot } from "../dist/accounts.js";
 import { AlgolError } from "../dist/errors.js";
 import { amount, inspect } from "../dist/ledger.js";
 import { judge } from "../dist/verdict.js";
@@ -38,16 +38,65 @@ test("a matching payment next to the same code from another issuer is UNKNOWN", 
 
 const horizon = new URL("https://horizon.invalid/");
 
-function fundLocally(t) {
+function fundLocally(t, history = () => Response.json({ history_latest_ledger: 42 })) {
   const funded = [];
   t.mock.method(globalThis, "fetch", async (input) => {
     const url = new URL(input);
-    if (url.href === horizon.href) return Response.json({ history_latest_ledger: 42 });
+    if (url.href === horizon.href) return history();
     funded.push(url.searchParams.get("addr"));
     return new Response();
   });
   return funded;
 }
+
+test("an account read can fail between a stale snapshot and the required ledger", async () => {
+  const key = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.random().xdrAccountId() }));
+  let reads = 0;
+  const server = {
+    async getLedgerEntries(...keys) {
+      if (++reads === 1) return accounts(keys, 41, 10n);
+      if (reads === 2) throw new Error("reply lost");
+      return accounts(keys, 42, 11n);
+    },
+  };
+  assert.deepEqual(await snapshot(server, key, 42), { ledger: 42, sequence: 11n });
+});
+
+test("setup waits for Horizon history through lag, a lost reply and an HTTP error", async (t) => {
+  let reads = 0;
+  fundLocally(t, () => {
+    if (++reads === 1) return Response.json({ history_latest_ledger: 41 });
+    if (reads === 2) throw new Error("reply lost");
+    if (reads === 3) return new Response(null, { status: 503 });
+    return Response.json({ history_latest_ledger: 42 });
+  });
+  let envelopeXdr;
+  const server = {
+    async getLedgerEntries(...keys) { return accounts(keys, envelopeXdr ? 42 : 40, 10n); },
+    async sendTransaction(tx) {
+      envelopeXdr = tx.toEnvelope();
+      return { status: "PENDING" };
+    },
+    async getTransaction() { return { status: "SUCCESS", ledger: 42, envelopeXdr }; },
+  };
+  const { before } = await setup(server, horizon, "USDC");
+  assert.equal(reads, 4);
+  assert.equal(before.ledger, 42);
+});
+
+test("an unreadable final snapshot names the missing evidence at the deadline", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const server = {
+    async getLedgerEntries() {
+      now += 30_000;
+      throw new Error("lost reply");
+    },
+  };
+  const payer = Keypair.random();
+  const evidence = await inspect(server, { payer, before: { ledger: 42, sequence: 10n } }, [], 5_000);
+  assert.match(evidence.problem, /RPC.*accounts.*ledger 42.*in time/);
+});
 
 test("a lost setup reply and a refused resend still confirm the original signed transaction", async (t) => {
   const funded = fundLocally(t);
@@ -64,6 +113,7 @@ test("a lost setup reply and a refused resend still confirm the original signed 
     },
     async getTransaction(hash) {
       lookups.push(hash);
+      if (lookups.length === 2) throw new Error("lookup lost");
       if (envelopes.length === 1) return { status: "NOT_FOUND", latestLedgerCloseTime: 123 };
       return { status: "SUCCESS", ledger: 42, envelopeXdr: xdr.TransactionEnvelope.fromXdr(envelopes[0], "base64") };
     },

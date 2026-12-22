@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { Account, Asset, BASE_FEE, Keypair, Networks, Operation, rpc, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { AlgolError } from "./errors.js";
+import { poll } from "./poll.js";
 
 async function fund(address: string) {
   let status: number | undefined;
@@ -23,16 +24,15 @@ function accountKey(key: Keypair) {
 }
 
 export async function snapshot(server: rpc.Server, account: xdr.LedgerKey, minLedger: number, ...others: xdr.LedgerKey[]) {
-  const deadline = Date.now() + 30_000;
-  do {
-    const { entries, latestLedger } = await server.getLedgerEntries(account, ...others);
+  const snapshots = poll(Date.now() + 30_000, () => server.getLedgerEntries(account, ...others));
+  for await (const { entries, latestLedger } of snapshots) {
     const entry = entries.find(({ key }) => key.equals(account));
     if (latestLedger >= minLedger && entries.length === 1 + others.length && entry?.val.type === "account") {
       return { ledger: latestLedger, sequence: entry.val.value.seqNum };
     }
-    await sleep(1_000);
-  } while (Date.now() < deadline);
-  throw new AlgolError("RPC did not reach the required ledger or could not read the funded accounts.");
+  }
+  const when = minLedger ? ` at or after ledger ${minLedger}` : "";
+  throw new AlgolError(`RPC could not read the required accounts${when} in time.`);
 }
 
 async function confirmSetup(server: rpc.Server, tx: Transaction) {
@@ -62,14 +62,18 @@ async function confirmSetup(server: rpc.Server, tx: Transaction) {
 }
 
 async function waitForHistory(horizon: URL, ledger: number) {
-  const deadline = Date.now() + 30_000;
-  do {
-    const root = await fetch(horizon, { redirect: "error", signal: AbortSignal.timeout(15_000) });
-    if (!root.ok) throw new AlgolError(`Could not read Horizon history (HTTP ${root.status}).`);
-    if ((await root.json()).history_latest_ledger >= ledger) return;
-    await sleep(1_000);
-  } while (Date.now() < deadline);
-  throw new AlgolError("Horizon did not reach the setup ledger in time.");
+  const roots = poll(Date.now() + 30_000, async () => {
+    const response = await fetch(horizon, { redirect: "error", signal: AbortSignal.timeout(15_000) });
+    if (response.ok) return response.json();
+    await response.body?.cancel();
+  });
+  for await (const root of roots) {
+    if (root.network_passphrase !== undefined && root.network_passphrase !== Networks.TESTNET) {
+      throw new AlgolError("Horizon is not on Stellar Testnet.");
+    }
+    if (root.history_latest_ledger >= ledger) return;
+  }
+  throw new AlgolError(`Horizon history did not reach setup ledger ${ledger} in time.`);
 }
 
 export type Accounts = {
