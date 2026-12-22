@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -28,7 +29,7 @@ function gone(pid) {
 }
 
 async function trial(t, mode) {
-  const dir = mkdtempSync(resolve("algol-crash-"));
+  const dir = mkdtempSync(join(tmpdir(), "algol-crash-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = (name) => join(dir, name);
   writeFileSync(file("ca.pem"), cert.bundle);
