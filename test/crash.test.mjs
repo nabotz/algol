@@ -28,7 +28,7 @@ function gone(pid) {
   }
 }
 
-async function trial(t, mode) {
+async function trial(t, mode, asset = Asset.native()) {
   const dir = mkdtempSync(join(tmpdir(), "algol-crash-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = (name) => join(dir, name);
@@ -42,7 +42,7 @@ async function trial(t, mode) {
   for (let i = 0; i < count; i++) {
     const account = new Account(payer.publicKey(), String(i));
     const tx = new TransactionBuilder(account, { fee: "100", networkPassphrase: Networks.TESTNET })
-      .addOperation(Operation.payment({ destination: recipient, asset: Asset.native(), amount }))
+      .addOperation(Operation.payment({ destination: recipient, asset, amount }))
       .setTimeout(60).build();
     envelopes.push(tx.toXdr());
   }
@@ -92,7 +92,7 @@ async function trial(t, mode) {
   const command = [process.execPath, "test/crash-app.mjs", mode, ...envelopes];
   const env = { ...process.env, NODE_EXTRA_CA_CERTS: file("ca.pem"), STATE_DIR: dir, STELLAR_RPC_URL: proxy.rpcUrl };
   const runs = await runApp(proxy, command, env, timeout);
-  const ledger = await inspect(rpc, { payer, recipient, payerKey, before }, proxy.submissions.values(), timeout);
+  const ledger = await inspect(rpc, { payer, recipient, payerKey, before, asset }, proxy.submissions.values(), timeout);
   const { faultHits, problem } = proxy.evidence;
   const decision = judge({ fault: "crash", runs, faultHits, paid: ledger.paid, problem: problem ?? ledger.problem });
   assert.equal(existsSync(file("reply")), false, "the app ran its response handler");
@@ -119,8 +119,8 @@ for (const code of [0, 7]) {
   });
 }
 
-test("two simultaneous acceptances cause one kill and one hit, but both payments count", async (t) => {
-  const result = await trial(t, "two");
+test("two simultaneous acceptances cause one kill and one hit, but both USDC payments count", async (t) => {
+  const result = await trial(t, "two", new Asset("USDC", Keypair.random().publicKey()));
   assert.deepEqual(result.runs, [killed, paid]);
   assert.equal(result.restart, "after");
   assert.equal(result.faultHits, 1);
