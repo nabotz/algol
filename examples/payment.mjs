@@ -4,13 +4,13 @@ import { Asset, BASE_FEE, Keypair, Operation, TransactionBuilder, rpc } from "@s
 const env = process.env;
 export const server = new rpc.Server(env.STELLAR_RPC_URL);
 
-export async function build() {
+export async function build(destination = env.STELLAR_DESTINATION, amount = env.STELLAR_AMOUNT) {
   const payer = Keypair.fromSecret(env.STELLAR_SECRET);
   const account = await server.getAccount(payer.publicKey());
   const tx = new TransactionBuilder(account, {
     fee: BASE_FEE, networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE,
   }).addOperation(Operation.payment({
-    destination: env.STELLAR_DESTINATION, asset: Asset.native(), amount: env.STELLAR_AMOUNT,
+    destination, asset: Asset.native(), amount,
   })).setTimeout(60).build();
   tx.sign(payer);
   return tx;
