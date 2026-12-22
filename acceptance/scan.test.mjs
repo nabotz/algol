@@ -38,6 +38,7 @@ describe("scan", { concurrency: 4 }, () => {
     assert.equal(report.address, PAYER);
     assert.equal(report.checked, 32);
     assert.equal(report.reachedEnd, true);
+    assert.equal(report.noisy, false);
     assert.equal(report.from, "2026-12-01T00:00:00Z");
     assert.equal(report.to, "2026-12-02T03:47:30Z");
     assert.deepEqual(report.findings, [
@@ -217,6 +218,26 @@ describe("scan", { concurrency: 4 }, () => {
       report.findings.map((finding) => finding.recipient),
       ["new likely", "old likely", "new possible", "old possible"].map(account),
     );
+  });
+
+  test("an account that repeats payments all the time is marked as noisy", async () => {
+    const pairs = (count) =>
+      Array.from({ length: count }, (_, i) => [0, 20].map((gap) => payment({ tx: `dust ${i} ${gap}`, at: 20_000 + i * HOUR + gap, to: `player ${i}` }))).flat();
+    const reference = [0, 50].map((gap) => payment({ tx: `claim ${gap}`, at: 90_000 + gap, memo: text("claim 7") }));
+    const few = await scan([...payouts(30), ...reference, ...pairs(5)]);
+    assert.equal(few.report.noisy, false);
+    const many = [...payouts(30), ...reference, ...pairs(14)];
+    const { code, report } = await scan(many);
+    assert.equal(code, 1);
+    assert.equal(report.noisy, true);
+    assert.equal(report.findings.length, 15, "the JSON must keep every finding");
+
+    const { stdout } = await scan(many, { json: false });
+    const shown = (name) => stdout.includes(hashOf(name));
+    assert.ok(shown("claim 0") && shown("claim 50"), "a LIKELY finding was left out");
+    assert.equal(Array.from({ length: 14 }, (_, i) => shown(`dust ${i} 0`)).filter(Boolean).length, 10);
+    assert.ok(shown("dust 13 0") && !shown("dust 0 0"), "the newest findings come first");
+    assert.match(stdout, /\b4\b.*--json/s, "it does not say how many were left out");
   });
 
   test("a rate limit and a lost page are retried", { timeout: 60_000 }, async () => {

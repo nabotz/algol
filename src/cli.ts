@@ -10,6 +10,7 @@ import { amount, inspect } from "./ledger.js";
 import { startProxy, type ProxyConfig } from "./proxy.js";
 import { prepareReport, type ReportTrial, type SaveReport } from "./report.js";
 import { redact, run } from "./run.js";
+import { scan } from "./scan.js";
 import { exitCodes, faults, judge, type Fault, type Run } from "./verdict.js";
 
 function options(args: string[]) {
@@ -96,7 +97,12 @@ let network: string | undefined;
 let report: SaveReport | undefined;
 let step: string | undefined;
 let failure: string | undefined;
-try {
+if (args[0] === "scan") {
+  process.exitCode = await scan(args.slice(1)).catch((error) => {
+    console.error(redact(error.message));
+    return 2;
+  });
+} else try {
   const opts = options(args);
   step = "Preparing the report";
   if (opts.report !== undefined) report = await prepareReport(opts.report);
