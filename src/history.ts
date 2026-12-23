@@ -17,7 +17,14 @@ export async function history(horizon: URL, address: string, limit: number) {
     url.searchParams.set("limit", String(size));
     const records = paymentRecords(await get(url));
     const count = Math.min(remaining, records.length);
-    for (let i = 0; i < count; i++) oldestHash = collectPayment(records[i], address, payments);
+    for (let i = 0; i < count; i++) {
+      const record = records[i];
+      assertOperation(record);
+      // Even an operation we skip can belong to the transaction cut off by the limit.
+      oldestHash = record.transaction_hash;
+      const payment = outgoingPayment(record, address);
+      if (payment) payments.push(payment);
+    }
     remaining -= count;
     if (count < records.length) {
       // Operations of a transaction are contiguous, even across a page boundary.
@@ -46,7 +53,13 @@ function advanceCursor(url: URL, last: unknown) {
   url.searchParams.set("cursor", cursor);
 }
 
-function collectPayment(record: unknown, address: string, payments: Payment[]) {
+type Operation = Record<string, unknown> & {
+  type: string;
+  transaction_hash: string;
+  transaction_successful: boolean;
+};
+
+function assertOperation(record: unknown): asserts record is Operation {
   if (
     !isObject(record) ||
     typeof record.type !== "string" ||
@@ -57,10 +70,6 @@ function collectPayment(record: unknown, address: string, payments: Payment[]) {
   ) {
     throw new Error("Horizon returned an incomplete operation.");
   }
-  const hash = record.transaction_hash;
-  if (record.type === "payment" && record.transaction_successful && record.from === address)
-    payments.push(payout(record, hash));
-  return hash;
 }
 
 function paymentText(value: unknown) {
@@ -77,7 +86,8 @@ function transactionMemo(transaction: unknown) {
   return `${type}:${memo}`;
 }
 
-function payout(op: Record<string, unknown>, hash: string): Payment {
+function outgoingPayment(op: Operation, address: string): Payment | undefined {
+  if (op.type !== "payment" || !op.transaction_successful || op.from !== address) return undefined;
   const memo = transactionMemo(op.transaction);
   const to = paymentText(op.to);
   const amount = paymentText(op.amount);
@@ -86,7 +96,7 @@ function payout(op: Record<string, unknown>, hash: string): Payment {
     throw new Error("Horizon returned an incomplete payment.");
   const native = op.asset_type === "native";
   return {
-    hash,
+    hash: op.transaction_hash,
     at,
     recipient: paymentText(op.to_muxed ?? to),
     asset: native ? "XLM" : `${paymentText(op.asset_code)}:${paymentText(op.asset_issuer)}`,
