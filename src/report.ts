@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { TrialEvent } from "./events.js";
 import type { Payment } from "./ledger.js";
-import type { TrialEvent } from "./proxy.js";
 import type { Fault, Run, Verdict } from "./verdict.js";
 
 export type ReportTrial = {
