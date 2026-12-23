@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { Networks, rpc } from "@stellar/stellar-sdk";
 import { proxyCertificate } from "./certificate.js";
 import { AlgolError, shareableReason } from "./errors.js";
-import { member } from "./json.js";
+import { horizonNetwork } from "./horizon.js";
 import { options, testCommand, type TestOptions } from "./options.js";
 import { prepareReport, type SaveReport } from "./report.js";
 import { redact } from "./run.js";
@@ -87,6 +87,6 @@ async function testnetHorizon(address: string) {
   const root = await fetch(horizon, { redirect: "error", signal: AbortSignal.timeout(15_000) });
   if (!root.ok) throw new AlgolError(`Could not verify the Horizon network (HTTP ${root.status}).`);
   const body: unknown = await root.json();
-  requireTestnet(member(body, "network_passphrase"));
+  requireTestnet(horizonNetwork(body));
   return horizon;
 }

@@ -1,6 +1,14 @@
 import type { ServerResponse } from "node:http";
 import { xdr } from "@stellar/stellar-sdk";
+import { AlgolError } from "./errors.js";
 import { field } from "./json.js";
+
+export function horizonNetwork(root: unknown) {
+  const network = field(root, "network_passphrase");
+  if (typeof network !== "string" || !network)
+    throw new AlgolError("Horizon did not identify its network.");
+  return network;
+}
 
 export function horizonEnvelope(body: string, url: URL) {
   const envelope = new URLSearchParams(body).get("tx") ?? url.searchParams.get("tx");

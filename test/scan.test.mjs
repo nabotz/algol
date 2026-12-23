@@ -24,17 +24,21 @@ async function scan(records, limit = records.length) {
   }
 }
 
+test("a null Horizon root cannot identify the network", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json(null));
+  await assert.rejects(history(new URL("https://horizon.invalid"), account("payer"), 10), {
+    message: "Horizon did not identify its network.",
+  });
+});
+
 test("an incomplete Horizon page cannot be reported as a clean scan", async (t) => {
   const address = account("payer");
   const outgoing = payment({ tx: "payout", at: 0 });
   const page = (record) => ({ _embedded: { records: [record] } });
   const replies = [
-    [{}, "Cannot read properties of undefined (reading 'records')"],
-    [page(null), "Cannot read properties of null (reading 'type')"],
-    [
-      page(outgoing),
-      "Cannot destructure property 'memo_type' of 'op.transaction' as it is undefined.",
-    ],
+    [{}, "Horizon did not return payment records."],
+    [page(null), "Horizon returned an incomplete operation."],
+    [page(outgoing), "Horizon returned an incomplete payment."],
     [{ _embedded: { records: {} } }, "Horizon did not return payment records."],
     [
       page({ ...outgoing, transaction_successful: "false" }),
