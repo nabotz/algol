@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { Networks, rpc } from "@stellar/stellar-sdk";
 import { proxyCertificate } from "./certificate.js";
-import { AlgolError } from "./errors.js";
+import { AlgolError, shareableReason } from "./errors.js";
 import { field } from "./json.js";
 import { options, testCommand, type TestOptions } from "./options.js";
 import { prepareReport, type SaveReport } from "./report.js";
@@ -31,10 +31,10 @@ export async function runTest(args: string[], print: Output) {
     code = await runTrials(opts, progress, print.trial);
     if (opts.json) print.json(progress.network, progress.trials);
   } catch (error) {
-    failure =
-      error instanceof AlgolError
-        ? error.message
-        : `${progress.step} failed. See the terminal output for details.`;
+    failure = shareableReason(
+      error,
+      `${progress.step} failed. See the terminal output for details.`,
+    );
     const message = redact(
       error instanceof Error ? error.message : "Unable to set up the Testnet trial.",
     );

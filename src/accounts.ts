@@ -11,8 +11,11 @@ import {
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
-import { AlgolError } from "./errors.js";
+import { AlgolError, shareableReason } from "./errors.js";
+import { field } from "./json.js";
 import { poll } from "./poll.js";
+
+const { SUCCESS, FAILED } = rpc.Api.GetTransactionStatus;
 
 async function fund(address: string) {
   let status: number | undefined;
@@ -59,7 +62,7 @@ export async function snapshot(
 
 async function confirmSetup(server: rpc.Server, tx: Transaction) {
   const hash = Buffer.from(tx.hash()).toString("hex");
-  const maxTime = Number(tx.timeBounds!.maxTime);
+  const maxTime = Number(tx.timeBounds?.maxTime);
   const deadline = Date.now() + 90_000;
   let retryAt = 0;
   while (Date.now() < deadline) {
@@ -69,36 +72,46 @@ async function confirmSetup(server: rpc.Server, tx: Transaction) {
       retryAt = Date.now() + (reply ? 5_000 : 1_000);
     }
     const result = await server.getTransaction(hash).catch(() => undefined);
-    if (result?.status === "SUCCESS") {
-      const landed = TransactionBuilder.fromXdr(result.envelopeXdr, Networks.TESTNET);
-      if (Buffer.from(landed.hash()).toString("hex") !== hash)
-        throw new AlgolError("RPC returned a different setup transaction.");
-      return result.ledger;
-    }
-    if (result?.status === "FAILED")
-      throw new AlgolError("The setup transaction failed on the ledger.");
-    if (result && Number(result.latestLedgerCloseTime) > maxTime) {
-      throw new AlgolError("The setup transaction expired without confirmation.");
+    if (result) {
+      const ledger = setupLedger(result, hash, maxTime);
+      if (ledger !== undefined) return ledger;
     }
     await sleep(1_000);
   }
   throw new AlgolError("The setup transaction could not be confirmed in time.");
 }
 
+function setupLedger(result: rpc.Api.GetTransactionResponse, hash: string, maxTime: number) {
+  if (result.status === SUCCESS) {
+    const landed = TransactionBuilder.fromXdr(result.envelopeXdr, Networks.TESTNET);
+    if (Buffer.from(landed.hash()).toString("hex") !== hash)
+      throw new AlgolError("RPC returned a different setup transaction.");
+    return result.ledger;
+  }
+  if (result.status === FAILED) throw new AlgolError("The setup transaction failed on the ledger.");
+  if (result.latestLedgerCloseTime > maxTime)
+    throw new AlgolError("The setup transaction expired without confirmation.");
+  return undefined;
+}
+
 async function waitForHistory(horizon: URL, ledger: number) {
-  const roots = poll(Date.now() + 30_000, async () => {
+  const roots = poll(Date.now() + 30_000, async (): Promise<unknown> => {
     const response = await fetch(horizon, {
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
     if (response.ok) return response.json();
     await response.body?.cancel();
+    return undefined;
   });
   for await (const root of roots) {
-    if (root.network_passphrase !== undefined && root.network_passphrase !== Networks.TESTNET) {
+    if (root === null) throw new Error("Missing Horizon root.");
+    const network = field(root, "network_passphrase");
+    if (network !== undefined && network !== Networks.TESTNET)
       throw new AlgolError("Horizon is not on Stellar Testnet.");
-    }
-    if (root.history_latest_ledger >= ledger) return;
+    const latest = field(root, "history_latest_ledger");
+    if ((typeof latest === "number" || typeof latest === "string") && Number(latest) >= ledger)
+      return;
   }
   throw new AlgolError(`Horizon history did not reach setup ledger ${ledger} in time.`);
 }
@@ -142,7 +155,7 @@ export async function setup(server: rpc.Server, horizon: URL, code: string): Pro
     return { payer, recipient: recipient.publicKey(), payerKey, before, asset };
   } catch (error) {
     if (!issuer) throw error;
-    const reason = error instanceof AlgolError ? error.message : "Check the Testnet servers.";
+    const reason = shareableReason(error, "Check the Testnet servers.");
     throw new AlgolError(`The test asset could not be prepared. ${reason}`);
   }
 }
