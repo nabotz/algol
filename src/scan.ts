@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { StrKey } from "@stellar/stellar-sdk";
 import { history } from "./history.js";
+import { optionError, scanFlags } from "./options.js";
 import { findRepeats, type Finding } from "./repeats.js";
 
 // Escape terminal controls and directional overrides without losing their values in JSON.
@@ -19,17 +20,11 @@ function scanOptions(args: string[]) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: {
-      horizon: { type: "string", default: "https://horizon.stellar.org" },
-      limit: { type: "string", default: "1000" },
-      json: { type: "boolean" },
-    },
+    options: scanFlags,
   });
   const [address] = positionals;
   if (positionals.length !== 1 || !StrKey.isValidEd25519PublicKey(address)) {
-    throw new Error(
-      "Usage: algol scan ADDRESS [--horizon URL] [--limit N] [--json]. Use a Stellar account address.",
-    );
+    throw new Error("Provide one Stellar account address.");
   }
   const limit = Number(values.limit);
   if (!/^\d+$/.test(values.limit) || !Number.isSafeInteger(limit) || limit < 1)
@@ -38,7 +33,13 @@ function scanOptions(args: string[]) {
 }
 
 export async function scan(args: string[]) {
-  const { address, limit, horizon, json } = scanOptions(args);
+  let options;
+  try {
+    options = scanOptions(args);
+  } catch (error) {
+    throw new Error(optionError("scan", error), { cause: error });
+  }
+  const { address, limit, horizon, json } = options;
   const { network, payments, reachedEnd } = await history(horizon, address, limit);
   const from = payments[0]?.at ?? null;
   const to = payments.at(-1)?.at ?? null;
