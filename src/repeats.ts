@@ -33,6 +33,7 @@ function references(payments: Payment[]) {
     total += transactions.size;
     if (transactions.size === 1) unique++;
     else if (transactions.size <= 3) {
+      // Two or three sends can be retries; more suggest a recurring tag, not a reference.
       // Compare batches independent of order, retaining repeated operations.
       const batches = new Set<string>();
       for (const batch of transactions.values())
@@ -40,11 +41,14 @@ function references(payments: Payment[]) {
       if (batches.size === 1) result.add(memo);
     }
   }
+  // Use at least ten transactions with memos to judge the account's usual pattern.
+  // A memo looks like a unique payment reference if four in five transactions use a fresh one.
   if (total < 10 || unique * 5 < total * 4) result.clear();
   return result;
 }
 
 function clusters(matches: Payment[], reference: boolean) {
+  // A reference links retries up to 24 hours apart. Otherwise look for repeats within five minutes.
   const window = reference ? 24 * 60 * 60 : 5 * 60;
   const runs: { payments: Receipt[]; gapSeconds: number; extraCount: number }[] = [];
   let previous = 0;
@@ -59,7 +63,7 @@ function clusters(matches: Payment[], reference: boolean) {
       runs.push({ payments: [{ hash, at }], gapSeconds: 0, extraCount: 0 });
       continue;
     }
-    // Routine detection spans all runs, not just this burst.
+    // Only flag non-routine repeats: a sixth quick gap, even in another burst, rules them out.
     if (!reference && ++quickGaps > 5) return [];
     run.payments.push({ hash, at });
     run.gapSeconds = Math.max(run.gapSeconds, gap);
