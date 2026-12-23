@@ -13,3 +13,4 @@
 | [009 The app dies right after it paid](tasks/009-crash.md) | Passed, 16 of 16 acceptance tests; all 104 pass on Windows and Linux |
 | [010 How to run it, and an app that saves too late](tasks/010-how-to-run.md) | Passed, 19 of 19 acceptance tests; all 114 pass on Windows and Linux |
 | [011 Code that a stranger can follow](tasks/011-structure.md) | Passed: all five faults are now tested without Testnet too, and all 117 acceptance tests pass on Windows and Linux |
+| [012 Help that helps, and a clean stop](tasks/012-help-and-stop.md) | Passed, 28 of 28 acceptance tests; all 145 pass on Windows, Linux and, for the first time, macOS |

@@ -2,34 +2,50 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { spawn } from "cross-spawn";
+import { redact } from "./errors.js";
 import type { TrialControl } from "./proxy.js";
+import { active } from "./stop.js";
 import type { Run } from "./verdict.js";
 
-export function redact(line: string) {
-  return line.replace(/S[A-Z2-7]{55}/g, "[redacted]");
+function group(pid: number, signal: "SIGKILL" | 0) {
+  try {
+    return process.kill(-pid, signal);
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error)) throw error;
+    // macOS reports EPERM instead of ESRCH when only zombies remain in the group.
+    if (error.code === "ESRCH" || error.code === "EPERM") return false;
+    throw error;
+  }
 }
 
 function stopTree(child: ChildProcess) {
   const { pid } = child;
   if (!pid) return false;
-  if (process.platform === "win32") {
-    if (child.exitCode !== null || child.signalCode !== null) return false;
-    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore",
-      windowsHide: true,
-      timeout: 5_000,
-    });
-    // A wrapper can exit as its children die, leaving taskkill with a nonzero status.
-    // The command's exit, not taskkill's, tells us whether it stopped.
-    return true;
+  if (process.platform !== "win32") return group(pid, "SIGKILL");
+  if (child.exitCode !== null || child.signalCode !== null) return false;
+  const { status } = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+    stdio: "ignore",
+    windowsHide: true,
+    timeout: 2_000,
+  });
+  // A wrapper can exit as its children die, leaving taskkill with a nonzero status.
+  if (status !== 0 && child.kill("SIGKILL")) {
+    console.error("Could not stop the whole command tree.");
   }
-  try {
-    return process.kill(-pid, "SIGKILL");
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error)) throw error;
-    if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
-    return false;
-  }
+  return true;
+}
+
+function watchTree(child: ChildProcess) {
+  const kill = () => stopTree(child);
+  active.trees.add(kill);
+  return {
+    kill,
+    [Symbol.dispose]() {
+      // A Unix group can outlive its leader and its pipes, even into the retry.
+      if (!child.pid || process.platform === "win32" || !group(child.pid, 0))
+        active.trees.delete(kill);
+    },
+  };
 }
 
 export async function run(
@@ -56,12 +72,13 @@ export async function run(
       console.error(redact(line));
     });
   }
+  using tree = watchTree(child);
   const deadline = AbortSignal.timeout(timeout);
   const state = { stopping: false };
   start?.(() => {
     // The command may already have exited while its output is still open.
     if (child.exitCode !== null || child.signalCode !== null || deadline.aborted) return false;
-    state.stopping = stopTree(child);
+    state.stopping = tree.kill();
     return state.stopping;
   });
 
@@ -87,12 +104,12 @@ export async function run(
         ? { exitCode: 0, timedOut: false }
         : { exitCode: null, timedOut: false, killed: true };
     }
-    if (signal) stopTree(child);
+    if (signal) tree.kill();
     await closed;
     return { exitCode: signal || typeof code !== "number" ? null : code, timedOut: false };
   } catch {
     if (!deadline.aborted) return { exitCode: null, timedOut: false };
-    stopTree(child);
+    tree.kill();
     detach();
     return { exitCode: null, timedOut: true };
   }

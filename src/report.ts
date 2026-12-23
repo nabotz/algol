@@ -1,18 +1,20 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { TrialEvent } from "./events.js";
 import type { Payment } from "./ledger.js";
 import type { Trial } from "./trial.js";
 import type { Run } from "./verdict.js";
 
-export type SaveReport = (trials: Trial[], failure?: string) => Promise<void>;
+export type SaveReport = (trials: Trial[], failure?: string) => void;
 
-export async function prepareReport(file: string): Promise<SaveReport> {
+export function prepareReport(file: string): SaveReport {
   const started = new Date().toISOString();
-  const save: SaveReport = (trials, failure) => writeFile(file, page(started, trials, failure));
-  await mkdir(dirname(file), { recursive: true });
+  const save: SaveReport = (trials, failure) => {
+    writeFileSync(file, page(started, trials, failure));
+  };
+  mkdirSync(dirname(file), { recursive: true });
   // Prove we can write the file and retire any old result before contacting Testnet.
-  await save([], "The test has not finished.");
+  save([], "The test has not finished.");
   return save;
 }
 

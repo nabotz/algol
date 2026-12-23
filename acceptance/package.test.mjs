@@ -80,17 +80,9 @@ describe("README", () => {
       assert.ok(headings.includes(anchor), `#${anchor} does not exist`);
   });
 
-  test("covers every option, fault, verdict and variable", () => {
-    const source = readdirSync("src", { recursive: true })
-      .filter((name) => name.endsWith(".ts"))
-      .map((name) => readFileSync(join("src", name), "utf8"))
-      .join("\n");
-    const options = [...source.matchAll(/^\s+(\w+): \{ type: "(?:string|boolean)"/gm)].map(
-      ([, name]) => `--${name}`,
-    );
-    assert.ok(options.length >= 7);
+  // cli.test.mjs compares the options with the help.
+  test("covers every fault, verdict and variable", () => {
     const words = [
-      ...options,
       "drop-before",
       "drop-send",
       "hide-status",

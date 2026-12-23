@@ -52,22 +52,30 @@ test("a syntax error still replaces --report=FILE without exposing the bad optio
   assert.doesNotMatch(html, /old result|private-option/);
 });
 
-test("a missing command still retires the previous report", (t) => {
+test("without -- a final --json still works and the old report is retired", (t) => {
   const file = join(folder(t), "old.html");
   writeFileSync(file, "old result");
-  const { status } = spawnSync(process.execPath, ["dist/cli.js", "test", "--report", file]);
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ["dist/cli.js", "test", "--report", file, "--json"],
+    { encoding: "utf8" },
+  );
   assert.equal(status, 2);
+  assert.match(stderr, /algol test --help/);
+  const { version, error, trials } = JSON.parse(stdout);
+  assert.deepEqual([version, trials], [1, []]);
+  assert.match(error, /command/i);
   const html = readFileSync(file, "utf8");
   assert.match(html, /Usage: algol test/);
   assert.doesNotMatch(html, /old result/);
 });
 
-test("a double payment still leads the report when the control never paid", async (t) => {
+test("a double payment still leads the report when the control never paid", (t) => {
   const file = join(folder(t), "mixed.html");
-  const save = await prepareReport(file);
+  const save = prepareReport(file);
   const failed = { exitCode: 1, timedOut: false };
   const payment = { hash: "b".repeat(64), ledger: 123, at: "2026-01-01T00:00:00Z" };
-  await save([
+  save([
     {
       fault: "none",
       verdict: "NOT_PAID",
@@ -96,11 +104,11 @@ test("a double payment still leads the report when the control never paid", asyn
   assert.doesNotMatch(html, /issuer1|issuer2|XLM/);
 });
 
-test("an incomplete report keeps both payments in a completed transaction and escapes the reason", async (t) => {
+test("an incomplete report keeps both payments in a completed transaction and escapes the reason", (t) => {
   const file = join(folder(t), "partial.html");
-  const save = await prepareReport(file);
+  const save = prepareReport(file);
   const payment = { hash: "a".repeat(64), ledger: 123, at: "2026-01-01T00:00:00Z" };
-  await save(
+  save(
     [
       {
         fault: "none",

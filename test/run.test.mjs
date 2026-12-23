@@ -5,6 +5,20 @@ import { test } from "node:test";
 import { run } from "../dist/run.js";
 
 test(
+  "a timeout still returns a verdict when macOS reports EPERM for the killed group",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const kill = process.kill.bind(process);
+    t.mock.method(process, "kill", (pid, signal) => {
+      if (pid < 0 && signal === 0) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+      return kill(pid, signal);
+    });
+    const command = [process.execPath, "-e", "setTimeout(() => {}, 5000)"];
+    assert.deepEqual(await run(command, process.env, 250), { exitCode: null, timedOut: true });
+  },
+);
+
+test(
   "a Windows wrapper exiting during a stop request still counts as killed",
   { skip: process.platform !== "win32" },
   async () => {
