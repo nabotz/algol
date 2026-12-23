@@ -32,20 +32,22 @@ export async function trial(
   command: string[],
   timeout: number,
 ): Promise<Trial> {
-  const accounts = await setup(config.rpc, config.horizon, config.assetCode);
+  const accounts = await setup(config, config.assetCode);
   const payer = accounts.payer.publicKey();
   const { recipient, before, asset } = accounts;
+  // Always learn the name of a newly created directory, even if stopped during mkdtemp.
   const dir = await mkdtemp(resolve(".algol", "trial-"));
   try {
+    config.signal.throwIfAborted();
     const state = resolve(dir, "state");
     const caFile = resolve(dir, "ca.pem");
     await mkdir(state);
-    await writeFile(caFile, config.bundle);
+    await writeFile(caFile, config.bundle, { signal: config.signal });
     const proxy = await startProxy(config, fault, before.ledger, timeout);
     const env = commandEnvironment(accounts, proxy, state, caFile);
     const runs = await runApp(proxy, command, env, timeout);
     const { paid, txHashes, finalLedger, problem, payments } = await inspect(
-      config.rpc,
+      config,
       accounts,
       proxy.submissions.values(),
       timeout,
@@ -76,7 +78,7 @@ export async function trial(
       payments,
     };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

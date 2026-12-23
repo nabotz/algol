@@ -2,23 +2,27 @@ import { once } from "node:events";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer, request as httpsRequest, type Server, type ServerOptions } from "node:https";
 import { text } from "node:stream/consumers";
-import type { rpc } from "@stellar/stellar-sdk";
+import { aborted } from "node:util";
 import { AlgolError } from "./errors.js";
 import { trialLog, type Api, type TrialLog } from "./events.js";
 import { armFault, type FaultPolicy, type HorizonLookup, type ReplyAction } from "./faults.js";
 import { horizonEnvelope, horizonProblem, horizonRefused, transactionHash } from "./horizon.js";
 import { decode, type Submission } from "./ledger.js";
 import { lookupHash, rpcAccepted, rpcCall } from "./rpc.js";
+import { withTimeout } from "./stop.js";
+import type { Testnet } from "./test.js";
 import type { Fault } from "./verdict.js";
 
-export type ProxyConfig = { rpc: rpc.Server; horizon: URL; tls: ServerOptions };
+export type ProxyConfig = Testnet & { tls: ServerOptions };
 export type TrialControl = Pick<TrialLog, "startRun" | "endRun"> & {
+  signal: AbortSignal;
   disarm(): Promise<void>;
   close(): Promise<void>;
 };
 
 type Session = { config: ProxyConfig; log: TrialLog; fault: FaultPolicy };
 type Exchange = {
+  signal: AbortSignal;
   api: Api;
   url: URL;
   sync: boolean;
@@ -34,14 +38,18 @@ export async function startProxy(
   startLedger: number,
   timeout: number,
 ) {
+  const { signal } = config;
   const log = trialLog();
-  const fault = armFault(name, log, { rpc: config.rpc, startLedger, timeout });
+  const fault = armFault(name, log, { network: config, startLedger, timeout });
   const session: Session = { config, log, fault };
   const active = new Set<Promise<void>>();
 
   function listener(api: Api) {
     return createServer(config.tls, (req, res) => {
+      if (signal.aborted) return;
       const work = forward(session, api, req, res).catch(() => {
+        // Cancellation must never look like a lost reply to a command that's still exiting.
+        if (signal.aborted) return;
         log.evidence.problem ??= `The proxy could not observe a complete ${api} exchange; check the upstream server.`;
         res.destroy();
       });
@@ -52,7 +60,11 @@ export async function startProxy(
 
   async function disarm() {
     // Another submission may arrive while the previous batch is still waiting for the ledger.
-    while (active.size) await Promise.all(active);
+    if (active.size) {
+      const stopped = aborted(signal, active);
+      while (active.size && !signal.aborted) await Promise.race([Promise.all(active), stopped]);
+    }
+    if (signal.aborted) return;
     session.fault.finish?.();
     session.fault = {};
   }
@@ -66,7 +78,18 @@ export async function startProxy(
   try {
     const [rpcUrl, horizonUrl] = await Promise.all(servers.map(listen));
     const { submissions, evidence, events, startRun, endRun } = log;
-    return { rpcUrl, horizonUrl, submissions, evidence, events, startRun, endRun, disarm, close };
+    return {
+      rpcUrl,
+      horizonUrl,
+      signal,
+      submissions,
+      evidence,
+      events,
+      startRun,
+      endRun,
+      disarm,
+      close,
+    };
   } catch (error) {
     await close();
     throw error;
@@ -100,7 +123,7 @@ async function forward(
     stream(req, res, url, lookup);
     return;
   }
-  return exchange({ api, url, sync, run, log, fault }, req, res);
+  return exchange({ api, url, sync, run, log, fault, signal: config.signal }, req, res);
 }
 
 // Stream unrelated Horizon traffic, including event streams, without parsing it or waiting for EOF.
@@ -130,8 +153,9 @@ function stream(req: IncomingMessage, res: ServerResponse, url: URL, lookup?: Ho
 }
 
 async function exchange(context: Exchange, req: IncomingMessage, res: ServerResponse) {
-  const { api, url, log } = context;
+  const { api, url, log, signal } = context;
   const body = await text(req);
+  signal.throwIfAborted();
   const call = api === "rpc" ? rpcCall(body) : undefined;
   const envelope = api === "rpc" ? call?.envelope : horizonEnvelope(body, url);
   const sub = envelope === undefined ? undefined : submission(context, envelope);
@@ -145,13 +169,15 @@ async function exchange(context: Exchange, req: IncomingMessage, res: ServerResp
     if (sub) sub.needsLookup = true;
     else log.evidence.problem ??= "The proxy lost an RPC reply; check the upstream server.";
   });
+  signal.throwIfAborted();
   if (!reply) {
     res.destroy();
     return;
   }
   if (!sub && call) lookupReply(context, call.params, reply);
   const held = sub && submissionReply(context, sub, reply);
-  deliver(res, reply, held ? await held : "forward");
+  const action = held ? await held : "forward";
+  if (!signal.aborted) deliver(res, reply, action);
 }
 
 function submission({ log, fault, run, api }: Exchange, envelope: string) {
@@ -161,7 +187,7 @@ function submission({ log, fault, run, api }: Exchange, envelope: string) {
 }
 
 async function post(
-  { api, url, sync }: Exchange,
+  { api, url, sync, signal }: Exchange,
   body: string,
   contentType?: string,
 ): Promise<Reply> {
@@ -172,7 +198,7 @@ async function post(
     headers: { "content-type": type },
     body,
     redirect: "manual",
-    signal: AbortSignal.timeout(sync ? 60_000 : 15_000),
+    signal: withTimeout(signal, sync ? 60_000 : 15_000),
   });
   return {
     status: response.status,

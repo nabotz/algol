@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { generate } from "selfsigned";
 
-export async function proxyCertificate() {
+export async function proxyCertificate(signal?: AbortSignal) {
   const { cert, private: key } = await generate(
     [{ name: "commonName", value: "Algol local proxy" }],
     {
@@ -15,6 +15,6 @@ export async function proxyCertificate() {
     },
   );
   const extra = process.env.NODE_EXTRA_CA_CERTS;
-  const bundle = extra ? `${cert}\n${await readFile(extra, "utf8")}` : cert;
+  const bundle = extra ? `${cert}\n${await readFile(extra, { encoding: "utf8", signal })}` : cert;
   return { tls: { key, cert }, bundle };
 }

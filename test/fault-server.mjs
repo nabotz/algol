@@ -96,7 +96,11 @@ async function read({ response }) {
   return { status: reply.statusCode, type: reply.headers["content-type"], body: await text(reply) };
 }
 
-export async function trial(t, fault, { timeout = 5_000, stop } = {}) {
+export async function trial(
+  t,
+  fault,
+  { timeout = 5_000, stop, signal = new AbortController().signal } = {},
+) {
   const upstream = {
     requests: [],
     lookups: [],
@@ -131,7 +135,8 @@ export async function trial(t, fault, { timeout = 5_000, stop } = {}) {
       return { latestLedger: 11, entries: [{ key, val: { type: "account", value } }] };
     },
   };
-  const proxy = await startProxy({ rpc, horizon, tls }, fault, before.ledger, timeout);
+  const config = { rpc, horizon, tls, signal };
+  const proxy = await startProxy(config, fault, before.ledger, timeout);
   t.after(async () => {
     server.close();
     server.closeAllConnections();
@@ -159,7 +164,7 @@ export async function trial(t, fault, { timeout = 5_000, stop } = {}) {
     events: () => [...proxy.events.values()],
     inspect: () =>
       inspect(
-        rpc,
+        config,
         { payer, recipient, asset, payerKey, before },
         proxy.submissions.values(),
         timeout,

@@ -2,6 +2,7 @@ import { rpc } from "@stellar/stellar-sdk";
 import type { Api, TrialLog } from "./events.js";
 import { resolveSubmission, type Submission } from "./ledger.js";
 import { notFound } from "./rpc.js";
+import type { Testnet } from "./test.js";
 import type { Fault } from "./verdict.js";
 
 export type ReplyAction = "forward" | "cut" | "timeout" | "silent";
@@ -19,7 +20,7 @@ export type FaultPolicy = {
   finish?: () => void;
 };
 
-type Ledger = { rpc: rpc.Server; startLedger: number; timeout: number };
+type Ledger = { network: Testnet; startLedger: number; timeout: number };
 const { NOT_FOUND } = rpc.Api.GetTransactionStatus;
 
 export function armFault(name: Fault, log: TrialLog, ledger: Ledger): FaultPolicy {
@@ -31,7 +32,7 @@ export function armFault(name: Fault, log: TrialLog, ledger: Ledger): FaultPolic
     action: "cut" | "timeout",
   ): Promise<ReplyAction> {
     const deadline = Date.now() + Math.min(ledger.timeout, 30_000);
-    const receipt = await resolveSubmission(ledger.rpc, sub, ledger.startLedger, deadline);
+    const receipt = await resolveSubmission(ledger.network, sub, ledger.startLedger, deadline);
     if (!receipt || receipt.status === NOT_FOUND) return "forward";
     // The held reply is lost even if the client hung up while we waited.
     record(run, { type: "reply-lost", hash: sub.hash });
@@ -94,9 +95,12 @@ function crash({ record, command, evidence }: TrialLog, ledger: Ledger): FaultPo
       // Never write or cut an accepted reply: even a socket error could run the app's catch block.
       if (accepted.has(sub)) return "silent";
       accepted.add(sub);
-      const receipt = await resolveSubmission(ledger.rpc, sub, ledger.startLedger, deadline).catch(
-        () => undefined,
-      );
+      const receipt = await resolveSubmission(
+        ledger.network,
+        sub,
+        ledger.startLedger,
+        deadline,
+      ).catch(() => undefined);
       if (!receipt || receipt.status === NOT_FOUND || Date.now() > deadline) missing = sub.hash;
       return "silent";
     },

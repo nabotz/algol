@@ -14,15 +14,17 @@ import {
 import { AlgolError, shareableReason } from "./errors.js";
 import { isObject } from "./json.js";
 import { poll } from "./poll.js";
+import { withTimeout } from "./stop.js";
+import type { Testnet } from "./test.js";
 
 const { SUCCESS, FAILED } = rpc.Api.GetTransactionStatus;
 
-async function fund(address: string) {
+async function fund(address: string, signal: AbortSignal) {
   let status: number | undefined;
   for (const delay of [0, 2_000, 5_000, 15_000]) {
-    if (delay) await sleep(delay);
+    if (delay) await sleep(delay, undefined, { signal });
     const response = await fetch(`https://friendbot.stellar.org/?addr=${address}`, {
-      signal: AbortSignal.timeout(20_000),
+      signal: withTimeout(signal, 20_000),
     }).catch(() => undefined);
     status = response?.status;
     if (!response) continue;
@@ -40,12 +42,14 @@ function accountKey(key: Keypair) {
 }
 
 export async function snapshot(
-  server: rpc.Server,
+  { rpc: server, signal }: Testnet,
   account: xdr.LedgerKey,
   minLedger: number,
   ...others: xdr.LedgerKey[]
 ) {
-  const snapshots = poll(Date.now() + 30_000, () => server.getLedgerEntries(account, ...others));
+  const snapshots = poll(signal, Date.now() + 30_000, () =>
+    server.getLedgerEntries(account, ...others),
+  );
   for await (const { entries, latestLedger } of snapshots) {
     const entry = entries.find(({ key }) => key.equals(account));
     if (
@@ -60,7 +64,7 @@ export async function snapshot(
   throw new AlgolError(`RPC could not read the required accounts${when} in time.`);
 }
 
-async function confirmSetup(server: rpc.Server, tx: Transaction) {
+async function confirmSetup({ rpc: server, signal }: Testnet, tx: Transaction) {
   const hash = Buffer.from(tx.hash()).toString("hex");
   const maxTime = Number(tx.timeBounds?.maxTime);
   const deadline = Date.now() + 90_000;
@@ -69,6 +73,7 @@ async function confirmSetup(server: rpc.Server, tx: Transaction) {
     if (Date.now() >= retryAt && Date.now() <= maxTime * 1_000) {
       // Even a refusal on resend tells us nothing about the first submission.
       const reply = await server.sendTransaction(tx).catch(() => undefined);
+      signal.throwIfAborted();
       retryAt = Date.now() + (reply ? 5_000 : 1_000);
     }
     const result = await server.getTransaction(hash).catch(() => undefined);
@@ -76,7 +81,7 @@ async function confirmSetup(server: rpc.Server, tx: Transaction) {
       const ledger = setupLedger(result, hash, maxTime);
       if (ledger !== undefined) return ledger;
     }
-    await sleep(1_000);
+    await sleep(1_000, undefined, { signal });
   }
   throw new AlgolError("The setup transaction could not be confirmed in time.");
 }
@@ -94,11 +99,11 @@ function setupLedger(result: rpc.Api.GetTransactionResponse, hash: string, maxTi
   return undefined;
 }
 
-async function waitForHistory(horizon: URL, ledger: number) {
-  const roots = poll(Date.now() + 30_000, async (): Promise<unknown> => {
+async function waitForHistory({ horizon, signal }: Testnet, ledger: number) {
+  const roots = poll(signal, Date.now() + 30_000, async (): Promise<unknown> => {
     const response = await fetch(horizon, {
       redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+      signal: withTimeout(signal, 15_000),
     });
     if (response.ok) return response.json();
     await response.body?.cancel();
@@ -123,7 +128,7 @@ export type Accounts = {
   before: { ledger: number; sequence: bigint };
 };
 
-export async function setup(server: rpc.Server, horizon: URL, code: string): Promise<Accounts> {
+export async function setup(network: Testnet, code: string): Promise<Accounts> {
   const payer = Keypair.random();
   const recipient = Keypair.random();
   const issuer = code === "XLM" ? undefined : Keypair.random();
@@ -132,10 +137,10 @@ export async function setup(server: rpc.Server, horizon: URL, code: string): Pro
   const recipientKey = accountKey(recipient);
   try {
     const accounts = issuer ? [payer, recipient, issuer] : [payer, recipient];
-    await Promise.all(accounts.map((key) => fund(key.publicKey())));
+    await Promise.all(accounts.map((key) => fund(key.publicKey(), network.signal)));
     let ledger = 0;
     if (issuer) {
-      const { sequence } = await snapshot(server, accountKey(issuer), 0, payerKey, recipientKey);
+      const { sequence } = await snapshot(network, accountKey(issuer), 0, payerKey, recipientKey);
       const source = new Account(issuer.publicKey(), sequence.toString());
       const tx = new TransactionBuilder(source, {
         fee: BASE_FEE,
@@ -147,12 +152,13 @@ export async function setup(server: rpc.Server, horizon: URL, code: string): Pro
         .setTimeout(60)
         .build();
       tx.sign(issuer, payer, recipient);
-      ledger = await confirmSetup(server, tx);
-      await waitForHistory(horizon, ledger);
+      ledger = await confirmSetup(network, tx);
+      await waitForHistory(network, ledger);
     }
-    const before = await snapshot(server, payerKey, ledger, recipientKey);
+    const before = await snapshot(network, payerKey, ledger, recipientKey);
     return { payer, recipient: recipient.publicKey(), payerKey, before, asset };
   } catch (error) {
+    network.signal.throwIfAborted();
     if (!issuer) throw error;
     const reason = shareableReason(error, "Check the Testnet servers.");
     throw new AlgolError(`The test asset could not be prepared. ${reason}`);
