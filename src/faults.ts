@@ -7,10 +7,15 @@ import type { Fault } from "./verdict.js";
 export type ReplyAction = "forward" | "cut" | "timeout" | "silent";
 export type HorizonLookup = (status: number) => boolean;
 export type FaultPolicy = {
+  // After decoding a submission, before forwarding it to Stellar.
   beforeSubmit?: (run: number, api: Api, hash: string) => "cut";
+  // When the submission counts as accepted, before the app gets a reply.
   accepted?: (run: number, sub: Submission, sync: boolean) => Promise<ReplyAction> | undefined;
+  // Before a Horizon lookup goes out; the returned function runs when the HTTP status arrives.
   horizonLookup?: (run: number, hash: string) => HorizonLookup | undefined;
+  // When an RPC getTransaction reply arrives with HTTP 200, not when the lookup starts.
   rpcResult?: (run: number, hash: string, body: string) => string | undefined;
+  // Once at disarm, after submissions and RPC calls finish, without waiting for Horizon streams.
   finish?: () => void;
 };
 

@@ -8,6 +8,7 @@ const { STELLAR_ASSET_CODE: code = "XLM", STELLAR_ASSET_ISSUER: issuer } = env;
 const asset = code === "XLM" ? Asset.native() : new Asset(code, issuer);
 const server = new rpc.Server(env.STELLAR_RPC_URL);
 
+// For a new payment, submit(tx, save) decides when to save: before sending or only on failure.
 export async function pay(submit) {
   const file = join(env.STATE_DIR, "payment.json");
   const rpcUrl = env.STELLAR_RPC_URL;
