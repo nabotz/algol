@@ -29,6 +29,14 @@ globalThis.fetch = async (url, { body }) => {
       return Response.json({ network_passphrase: Networks.TESTNET });
     case "friendbot.stellar.org":
       fs.appendFileSync("funding", "account\n");
+      if (PAUSE === "next" && completed) {
+        // The first command is gone. Simulate another group taking its ID without signalling it.
+        process.kill = (pid) => {
+          fs.writeFileSync("killed", String(pid));
+          return true;
+        };
+        return hold();
+      }
       if (PAUSE === "Friendbot") return hold();
       return new Response();
     case "sendTransaction":
@@ -71,6 +79,11 @@ if (FAIL === "folder") {
   fs.rmSync = () => {
     throw new Error("Removal denied");
   };
+}
+if (FAIL === "taskkill") {
+  const { spawnSync } = childProcess;
+  childProcess.spawnSync = (cmd, ...args) =>
+    cmd === "taskkill" ? { status: 1 } : spawnSync(cmd, ...args);
 }
 if (FAIL === "tree") {
   // Deliver the kill for real, then simulate an OS error so no test app is left behind.

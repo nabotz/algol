@@ -51,7 +51,12 @@ function start(
   const file = (name) => join(cwd, name);
   const read = (name) => readFileSync(file(name), "utf8");
   mkdirSync(file(".algol"));
-  writeFileSync(file(".algol/keep"), "another test");
+  const kept = [];
+  function keep(name) {
+    writeFileSync(file(join(".algol", name)), "another test");
+    kept.push(name);
+  }
+  keep("keep");
   const args = ["test", ...faults.flatMap((fault) => ["--fault", fault])];
   if (json) args.push("--json");
   if (report) args.push("--report", "result.html");
@@ -76,8 +81,8 @@ function start(
   async function finish(code) {
     assert.deepEqual(await closed, [code, null], stderr);
     const files = readdirSync(file(".algol"));
-    if (fail !== "folder") assert.deepEqual(files, ["keep"]);
-    assert.equal(read(".algol/keep"), "another test");
+    if (fail !== "folder") assert.deepEqual(files, kept);
+    for (const name of kept) assert.equal(read(join(".algol", name)), "another test");
     const html = report && fail !== "report" ? read("result.html") : "";
     return { html, stdout, stderr };
   }
@@ -98,7 +103,7 @@ function start(
   async function ready() {
     assert.equal((await waiting)[0], "waiting", stderr);
   }
-  return { file, read, ready, finish, stop, stdout: child.stdout };
+  return { file, read, keep, ready, finish, stop, stdout: child.stdout };
 }
 
 function stopped({ stdout, html }, network) {
@@ -196,10 +201,33 @@ test(
   },
 );
 
-for (const fail of ["tree", "folder", "report"]) {
+test("a stop leaves a reused group ID and folder name alone", limit, async (t) => {
+  const script = `${app}
+    const path = require("node:path");
+    fs.writeFileSync("previous", path.basename(path.dirname(process.env.STATE_DIR)));`;
+  const cli = start(t, "next", { faults: ["none", "crash"], script });
+  await cli.ready();
+  cli.keep(cli.read("previous"));
+  const { stdout } = await cli.stop();
+  assert.deepEqual(
+    JSON.parse(stdout).trials.map((trial) => trial.fault),
+    ["none"],
+  );
+  assert.equal(existsSync(cli.file("killed")), false, "signalled a finished command's group");
+});
+
+test("a failed final report write overrides the verdict exit code with 2", limit, async (t) => {
+  const script = `${app} fs.unlinkSync("result.html"); fs.mkdirSync("result.html");`;
+  const cli = start(t, "finish", { script, fail: "report" });
+  const { stdout, stderr } = await cli.finish(2);
+  assert.equal(JSON.parse(stdout).trials[0].verdict, "FALSE_SUCCESS");
+  assert.match(stderr, /could not write the test report/i);
+});
+
+for (const fail of ["tree", "folder", "report", "taskkill"]) {
   test(
     `a ${fail} cleanup error is reported without losing the other steps or exit code`,
-    limit,
+    { ...limit, skip: fail === "taskkill" && process.platform !== "win32" },
     async (t) => {
       const cli = start(t, "submission", { script: submit, fail });
       await cli.ready();
@@ -209,8 +237,11 @@ for (const fail of ["tree", "folder", "report"]) {
       }
       const result = await cli.stop("SIGTERM", 143);
       stopped(result, Networks.TESTNET);
-      assert.match(result.stderr, new RegExp(`could not .*${fail}`, "i"));
+      if (fail === "taskkill")
+        assert.match(result.stderr, /Could not stop the whole command tree\./);
+      else assert.match(result.stderr, new RegExp(`could not .*${fail}`, "i"));
       await until(() => gone(Number(cli.read("runs"))));
+      assert.equal(existsSync(cli.file("reply")), false, "the app survived until disconnect");
     },
   );
 }

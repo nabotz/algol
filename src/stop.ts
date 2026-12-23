@@ -5,6 +5,8 @@ import type { Trial } from "./trial.js";
 
 const codes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
 const signals = Object.keys(codes);
+
+// Signals reach the whole process, so the runner and trial share what the handler must clean up.
 export const active: { trees: Set<() => void>; removeFolder?: () => void } = { trees: new Set() };
 
 function write(fd: number, line: string) {
@@ -49,6 +51,5 @@ export function watchTest(
   for (const name of signals) process.on(name, stop);
   return () => {
     for (const name of signals) process.off(name, stop);
-    active.trees.clear();
   };
 }
