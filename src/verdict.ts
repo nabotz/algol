@@ -28,27 +28,24 @@ type Evidence = {
   problem?: string;
 };
 
-export function judge({ fault, faultHits, runs, paid, problem }: Evidence): {
-  verdict: Verdict;
-  reason: string;
-} {
-  const last = runs.at(-1)!;
+function missingEvidence({ fault, faultHits, problem }: Evidence, last: Run) {
   if (last.exitCode === null) {
-    if (fault === "crash" && !faultHits && problem) return { verdict: "UNKNOWN", reason: problem };
-    return {
-      verdict: "UNKNOWN",
-      reason: last.timedOut
-        ? "The command timed out; check for a hang or increase --timeout."
-        : "The command could not start or was killed; check the command and its logs.",
-    };
+    if (fault === "crash" && !faultHits && problem) return problem;
+    return last.timedOut
+      ? "The command timed out; check for a hang or increase --timeout."
+      : "The command could not start or was killed; check the command and its logs.";
   }
-  if (problem) return { verdict: "UNKNOWN", reason: problem };
-  if (fault !== "none" && !faultHits) {
-    return {
-      verdict: "UNKNOWN",
-      reason: `${fault} never took effect; check that the app uses STELLAR_RPC_URL or STELLAR_HORIZON_URL.`,
-    };
-  }
+  if (problem) return problem;
+  if (fault !== "none" && !faultHits)
+    return `${fault} never took effect; check that the app uses STELLAR_RPC_URL or STELLAR_HORIZON_URL.`;
+  return undefined;
+}
+
+export function judge(evidence: Evidence): { verdict: Verdict; reason: string } {
+  const { fault, runs, paid } = evidence;
+  const last = runs[runs.length - 1];
+  const missing = missingEvidence(evidence, last);
+  if (missing) return { verdict: "UNKNOWN", reason: missing };
   if (paid > 1)
     return {
       verdict: "DOUBLE_PAID",

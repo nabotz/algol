@@ -26,8 +26,8 @@ function stopTree(child: ChildProcess) {
   try {
     return process.kill(-pid, "SIGKILL");
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code !== "ESRCH" && code !== "EPERM") throw error;
+    if (!(error instanceof Error && "code" in error)) throw error;
+    if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
     return false;
   }
 }
@@ -52,15 +52,17 @@ export async function run(
   }
   // Redact whole lines, even when a key spans two output chunks.
   for (const input of [child.stdout, child.stderr]) {
-    createInterface({ input }).on("line", (line) => console.error(redact(line)));
+    createInterface({ input }).on("line", (line) => {
+      console.error(redact(line));
+    });
   }
   const deadline = AbortSignal.timeout(timeout);
-  let stopping = false;
+  const state = { stopping: false };
   start?.(() => {
     // The command may already have exited while its output is still open.
     if (child.exitCode !== null || child.signalCode !== null || deadline.aborted) return false;
-    stopping = stopTree(child);
-    return stopping;
+    state.stopping = stopTree(child);
+    return state.stopping;
   });
 
   const detach = () => {
@@ -73,8 +75,12 @@ export async function run(
   try {
     // Subscribe to both up front: close can follow exit in the same tick.
     const closed = once(child, "close", { signal: deadline });
-    const [code, signal] = await Promise.race([once(child, "exit", { signal: deadline }), closed]);
-    if (stopping) {
+    const outcome: unknown[] = await Promise.race([
+      once(child, "exit", { signal: deadline }),
+      closed,
+    ]);
+    const [code, signal] = outcome;
+    if (state.stopping) {
       detach();
       // Windows and wrappers can report a nonzero exit instead of a signal.
       return code === 0
@@ -83,7 +89,7 @@ export async function run(
     }
     if (signal) stopTree(child);
     await closed;
-    return { exitCode: signal ? null : code, timedOut: false };
+    return { exitCode: signal || typeof code !== "number" ? null : code, timedOut: false };
   } catch {
     if (!deadline.aborted) return { exitCode: null, timedOut: false };
     stopTree(child);
