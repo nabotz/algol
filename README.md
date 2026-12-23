@@ -36,6 +36,8 @@ npm ci
 
 `npm ci` builds Algol. You don't need to set any environment variables or supply keys. Algol creates throwaway accounts and funds them with Friendbot.
 
+Run `node dist/cli.js --help` to list the commands, `test --help` or `scan --help` for their options, and `--version` for the installed version.
+
 Run the demo to simulate a lost reply:
 
 ```sh
@@ -172,7 +174,9 @@ node ../algol/dist/cli.js test --fault drop-send -- node ../algol/examples/cron/
 | `NOT_PAID` | `2` under `none`, otherwise `0` | No payment, and the app reported failure. Fix the control first: an app that can't pay without a fault proves nothing. Other faults give a warning. Review the retry policy. |
 | `UNKNOWN` | `2` | Incomplete evidence. Check the timeout, proxy routing and whether the fault took effect before rerunning. |
 
-Algol returns the highest exit code across trials. Setup errors exit `2`. Add `--json` for machine-readable results on stdout; app output goes to stderr. Each trial's `asset` is `XLM` or `CODE:ISSUER`. The HTML report shows only the code.
+Algol returns the highest exit code across trials. Usage and setup errors exit `2`. Add `--json` for machine-readable results on stdout; app output goes to stderr. Each trial's `asset` is `XLM` or `CODE:ISSUER`. The HTML report shows only the code.
+
+Ctrl+C (`SIGINT`, exit `130`), `SIGTERM` (`143`) or `SIGHUP` (`129`) stops the command and its children without retrying, removes the trial folder and saves only finished trials in the requested report.
 
 ## Fix a double payment
 
@@ -267,9 +271,10 @@ npm test
 npm run test:testnet
 ```
 
-Start at [`src/cli.ts`](src/cli.ts) for command selection and exit codes.
+Start at [`src/cli.ts`](src/cli.ts) for command selection and exit codes. [`options.ts`](src/options.ts) defines the flags and their help.
 
 - **Test a payout.** [`test.ts`](src/test.ts) checks the network and runs the selected trials. Follow one trial through [`trial.ts`](src/trial.ts), from funding to the ledger checks in [`ledger.ts`](src/ledger.ts) and the decision in [`verdict.ts`](src/verdict.ts).
+- **Stop a test.** [`stop.ts`](src/stop.ts) handles signals for the lifetime of the test. [`run.ts`](src/run.ts) starts and stops the command tree before closing the proxy.
 - **Understand a fault.** Read [`faults.ts`](src/faults.ts) beside the [fault table](docs/PLAN.md#faults). [`proxy.ts`](src/proxy.ts) forwards the requests, [`events.ts`](src/events.ts) records what happened, and [`report.ts`](src/report.ts) turns the timeline into HTML.
 - **Scan an address.** [`scan.ts`](src/scan.ts) prints the results. [`history.ts`](src/history.ts) reads Horizon pages and [`repeats.ts`](src/repeats.ts) finds matching payouts.
 
