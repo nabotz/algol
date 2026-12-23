@@ -2,15 +2,56 @@ import { parseArgs } from "node:util";
 import { AlgolError } from "./errors.js";
 import { faults, type Fault } from "./verdict.js";
 
-export function options(args: string[]) {
+export type TestOptions = {
+  rpc: string;
+  horizon: string;
+  asset: string;
+  timeout: number;
+  selected: readonly Fault[];
+  report?: string;
+  json: boolean;
+  command: string[];
+};
+
+type Input = { name: string; flags: string[]; command: string[] };
+
+export function testCommand(args: string[]) {
   const separator = args.indexOf("--");
-  if (args[0] !== "test" || separator < 1 || !args[separator + 1]) {
+  const flags = args.slice(1, separator < 0 ? undefined : separator);
+  const command = separator < 0 ? [] : args.slice(separator + 1);
+  // Even a syntax error must retire an old report. Never look for output flags in the command.
+  const report = args[0] === "test" ? reportFile(flags) : undefined;
+  return {
+    name: args[0],
+    flags,
+    command,
+    report,
+    json: args.slice(0, separator).includes("--json"),
+  };
+}
+
+function reportFile(flags: string[]) {
+  let file: string | undefined;
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (flag === "--report") file = flags[++i];
+    else if (flag.startsWith("--report=")) file = flag.slice("--report=".length);
+  }
+  return file?.startsWith("-") ? undefined : file;
+}
+
+function isFault(name: string): name is Fault {
+  return faults.some((fault) => fault === name);
+}
+
+export function options({ name, flags, command }: Input): TestOptions {
+  if (name !== "test" || !command[0]) {
     throw new AlgolError(
       "Usage: algol test [--fault NAME] [--asset CODE] [--rpc URL] [--horizon URL] [--timeout SECONDS] [--report FILE] [--json] -- COMMAND [ARGS...]",
     );
   }
   const { values } = parseArgs({
-    args: args.slice(1, separator),
+    args: flags,
     options: {
       fault: { type: "string", multiple: true },
       asset: { type: "string", default: "XLM" },
@@ -32,14 +73,6 @@ export function options(args: string[]) {
     );
   }
   const selected = values.fault ?? faults;
-  for (const name of selected) {
-    if (!faults.some((fault) => fault === name))
-      throw new AlgolError(`Choose --fault from: ${faults.join(", ")}.`);
-  }
-  return {
-    ...values,
-    timeout,
-    selected: selected as readonly Fault[],
-    command: args.slice(separator + 1),
-  };
+  if (!selected.every(isFault)) throw new AlgolError(`Choose --fault from: ${faults.join(", ")}.`);
+  return { ...values, timeout, selected, command, json: values.json ?? false };
 }

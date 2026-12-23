@@ -2,19 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { TrialEvent } from "./events.js";
 import type { Payment } from "./ledger.js";
-import type { Fault, Run, Verdict } from "./verdict.js";
+import type { Trial } from "./trial.js";
+import type { Run } from "./verdict.js";
 
-export type ReportTrial = {
-  fault: Fault;
-  verdict: Verdict;
-  reason: string;
-  amount: string;
-  asset: string;
-  runs: Run[];
-  events: TrialEvent[];
-  payments: Payment[];
-};
-export type SaveReport = (trials: ReportTrial[], failure?: string) => Promise<void>;
+export type SaveReport = (trials: Trial[], failure?: string) => Promise<void>;
 
 export async function prepareReport(file: string): Promise<SaveReport> {
   const started = new Date().toISOString();
@@ -41,12 +32,12 @@ function time(at: string, clockOnly = false) {
   return `<time datetime="${escape(at)}">${escape(label)}</time>`;
 }
 
-function paymentAmount({ amount, asset }: ReportTrial, count = 1) {
+function paymentAmount({ amount, asset }: Trial, count = 1) {
   const [code] = asset.split(":", 1);
   return `${count * Number(amount)} ${code}`;
 }
 
-function summary(trials: ReportTrial[], incomplete: boolean) {
+function summary(trials: Trial[], incomplete: boolean) {
   const double = trials.findIndex((t) => t.verdict === "DOUBLE_PAID");
   if (double >= 0) {
     const trial = trials[double];
@@ -101,7 +92,7 @@ function describe(event: TrialEvent, payments: Payment[]) {
   }
 }
 
-function steps({ events, payments }: ReportTrial) {
+function steps({ events, payments }: Trial) {
   return events
     .map((event) => {
       const hash = "hash" in event ? ` <code>${escape(event.hash.slice(0, 8))}…</code>` : "";
@@ -131,7 +122,7 @@ const scenarios = {
   crash: "Crash after submission",
 };
 
-function section(trial: ReportTrial, i: number) {
+function section(trial: Trial, i: number) {
   const { fault, verdict, runs, payments, reason } = trial;
   const unknown = verdict === "UNKNOWN";
   const tone = verdict === "PASS" ? "good" : unknown || verdict === "NOT_PAID" ? "caution" : "bad";
@@ -153,7 +144,7 @@ function section(trial: ReportTrial, i: number) {
   </section>`;
 }
 
-function page(started: string, trials: ReportTrial[], failure?: string) {
+function page(started: string, trials: Trial[], failure?: string) {
   return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">

@@ -1,18 +1,37 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Networks } from "@stellar/stellar-sdk";
-import { setup } from "./accounts.js";
-import { amount, inspect } from "./ledger.js";
+import { setup, type Accounts } from "./accounts.js";
+import type { TrialEvent } from "./events.js";
+import { amount, inspect, type Payment } from "./ledger.js";
 import { startProxy, type ProxyConfig } from "./proxy.js";
 import { runApp } from "./run.js";
-import { judge, type Fault } from "./verdict.js";
+import { judge, type Fault, type Run, type Verdict } from "./verdict.js";
+
+export type Trial = {
+  fault: Fault;
+  verdict: Verdict;
+  reason: string;
+  expected: number;
+  paid: number;
+  payer: string;
+  recipient: string;
+  amount: string;
+  asset: string;
+  finalLedger: number;
+  faultHits: number;
+  runs: Run[];
+  txHashes: string[];
+  events: TrialEvent[];
+  payments: Payment[];
+};
 
 export async function trial(
   config: ProxyConfig & { bundle: string; assetCode: string },
   fault: Fault,
   command: string[],
   timeout: number,
-) {
+): Promise<Trial> {
   const accounts = await setup(config.rpc, config.horizon, config.assetCode);
   const payer = accounts.payer.publicKey();
   const { recipient, before, asset } = accounts;
@@ -23,19 +42,7 @@ export async function trial(
     await mkdir(state);
     await writeFile(caFile, config.bundle);
     const proxy = await startProxy(config, fault, before.ledger, timeout);
-    const env = {
-      ...process.env,
-      NODE_EXTRA_CA_CERTS: caFile,
-      STELLAR_RPC_URL: proxy.rpcUrl,
-      STELLAR_HORIZON_URL: proxy.horizonUrl,
-      STELLAR_NETWORK_PASSPHRASE: Networks.TESTNET,
-      STELLAR_SECRET: accounts.payer.secret(),
-      STELLAR_DESTINATION: recipient,
-      STELLAR_AMOUNT: amount,
-      STELLAR_ASSET_CODE: asset.code,
-      STELLAR_ASSET_ISSUER: asset.issuer,
-      STATE_DIR: state,
-    };
+    const env = commandEnvironment(accounts, proxy, state, caFile);
     const runs = await runApp(proxy, command, env, timeout);
     const { paid, txHashes, finalLedger, problem, payments } = await inspect(
       config.rpc,
@@ -71,4 +78,25 @@ export async function trial(
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+function commandEnvironment(
+  { payer, recipient, asset }: Accounts,
+  { rpcUrl, horizonUrl }: { rpcUrl: string; horizonUrl: string },
+  state: string,
+  caFile: string,
+): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    NODE_EXTRA_CA_CERTS: caFile,
+    STELLAR_RPC_URL: rpcUrl,
+    STELLAR_HORIZON_URL: horizonUrl,
+    STELLAR_NETWORK_PASSPHRASE: Networks.TESTNET,
+    STELLAR_SECRET: payer.secret(),
+    STELLAR_DESTINATION: recipient,
+    STELLAR_AMOUNT: amount,
+    STELLAR_ASSET_CODE: asset.code,
+    STELLAR_ASSET_ISSUER: asset.issuer,
+    STATE_DIR: state,
+  };
 }

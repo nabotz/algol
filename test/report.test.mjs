@@ -36,6 +36,32 @@ test("invalid options replace stale results without treating command arguments a
   assert.equal(readFileSync(other, "utf8"), "untouched");
 });
 
+test("a syntax error still replaces --report=FILE without exposing the bad option", (t) => {
+  const file = join(folder(t), "old.html");
+  writeFileSync(file, "old result");
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ["dist/cli.js", "test", "--unknown-private-option", `--report=${file}`, "--", "node", "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(status, 2);
+  assert.equal(stdout, "");
+  assert.match(stderr, /--unknown-private-option/);
+  const html = readFileSync(file, "utf8");
+  assert.match(html, /Reading the test options failed/);
+  assert.doesNotMatch(html, /old result|private-option/);
+});
+
+test("a missing command still retires the previous report", (t) => {
+  const file = join(folder(t), "old.html");
+  writeFileSync(file, "old result");
+  const { status } = spawnSync(process.execPath, ["dist/cli.js", "test", "--report", file]);
+  assert.equal(status, 2);
+  const html = readFileSync(file, "utf8");
+  assert.match(html, /Usage: algol test/);
+  assert.doesNotMatch(html, /old result/);
+});
+
 test("a double payment still leads the report when the control never paid", async (t) => {
   const file = join(folder(t), "mixed.html");
   const save = await prepareReport(file);
