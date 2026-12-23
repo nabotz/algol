@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { account, payment, startHorizon } from "../acceptance/fake-horizon.mjs";
 import { algol } from "../acceptance/helpers.mjs";
+import { history } from "../dist/history.js";
 
 async function scan(records, limit = records.length) {
   const address = account("payer");
@@ -22,6 +23,35 @@ async function scan(records, limit = records.length) {
     horizon.close();
   }
 }
+
+test("an incomplete Horizon page cannot be reported as a clean scan", async (t) => {
+  const address = account("payer");
+  const outgoing = payment({ tx: "payout", at: 0 });
+  const page = (record) => ({ _embedded: { records: [record] } });
+  const replies = [
+    [{ _embedded: { records: {} } }, "Horizon did not return payment records."],
+    [
+      page({ ...outgoing, transaction_successful: "false" }),
+      "Horizon returned an incomplete operation.",
+    ],
+    [
+      page({ ...outgoing, transaction: { memo_type: "text" } }),
+      "Horizon returned an incomplete payment.",
+    ],
+    [
+      page({ ...outgoing, amount: "1.00", transaction: { memo_type: "none" } }),
+      "Horizon returned an incomplete payment.",
+    ],
+  ];
+  let records;
+  t.mock.method(globalThis, "fetch", async (url) =>
+    Response.json(url.pathname === "/" ? { network_passphrase: "Testnet" } : records),
+  );
+  for (const [body, message] of replies) {
+    records = body;
+    await assert.rejects(history(new URL("https://horizon.invalid"), address, 10), { message });
+  }
+});
 
 test("ten memo transactions with 80% unique qualify, even at exactly 24 hours and the record limit", async () => {
   const singles = Array.from({ length: 8 }, (_, at) =>

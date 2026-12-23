@@ -47,20 +47,20 @@ function references(payments: Payment[]) {
 function clusters(matches: Payment[], reference: boolean) {
   const window = reference ? 24 * 60 * 60 : 5 * 60;
   const runs: { payments: Receipt[]; gapSeconds: number; extraCount: number }[] = [];
-  let previous = -Infinity;
+  let previous = 0;
   let quickGaps = 0;
   for (const batch of groupBy(matches, (p) => p.hash).values()) {
     const { hash, at } = batch[0];
     const time = Date.parse(at) / 1_000;
     const gap = time - previous;
     previous = time;
-    if (gap > window) {
+    const run = runs.at(-1);
+    if (!run || gap > window) {
       runs.push({ payments: [{ hash, at }], gapSeconds: 0, extraCount: 0 });
       continue;
     }
     // Routine detection spans all runs, not just this burst.
     if (!reference && ++quickGaps > 5) return [];
-    const run = runs.at(-1)!;
     run.payments.push({ hash, at });
     run.gapSeconds = Math.max(run.gapSeconds, gap);
     run.extraCount += batch.length;
@@ -96,7 +96,10 @@ export function findRepeats(payments: Payment[]) {
     }
   }
   return findings.sort(
-    (a, b) =>
-      a.level.localeCompare(b.level) || b.payments.at(-1)!.at.localeCompare(a.payments.at(-1)!.at),
+    (a, b) => a.level.localeCompare(b.level) || latestPayment(b).localeCompare(latestPayment(a)),
   );
+}
+
+function latestPayment({ payments }: Finding) {
+  return payments[payments.length - 1].at;
 }

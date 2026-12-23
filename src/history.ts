@@ -1,8 +1,101 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Horizon } from "@stellar/stellar-sdk";
+import { field, isObject } from "./json.js";
 import type { Payment } from "./repeats.js";
 
-async function get(url: URL) {
+export async function history(horizon: URL, address: string, limit: number) {
+  if (!horizon.pathname.endsWith("/")) horizon.pathname += "/";
+  const network = field(await get(horizon), "network_passphrase");
+  if (!network || typeof network !== "string")
+    throw new Error("Horizon did not identify its network.");
+  const account = new URL(`accounts/${address}`, horizon);
+  const url = new URL(`${account.href}/payments?order=desc&join=transactions`);
+  const payments: Payment[] = [];
+  let remaining = limit;
+  let oldestHash = "";
+  for (;;) {
+    // Look ahead one record to distinguish hitting the limit from exhausting the server's history.
+    const size = Math.min(200, remaining + 1);
+    url.searchParams.set("limit", String(size));
+    const records = paymentRecords(await get(url));
+    const count = Math.min(remaining, records.length);
+    for (let i = 0; i < count; i++) oldestHash = collectPayment(records[i], address, payments);
+    remaining -= count;
+    if (count < records.length) {
+      // Operations of a transaction are contiguous, even across a page boundary.
+      while (payments.at(-1)?.hash === oldestHash) payments.pop();
+      return { network, payments: payments.reverse(), reachedEnd: false };
+    }
+    if (records.length < size) break;
+    advanceCursor(url, records.at(-1));
+  }
+  // An empty collection alone doesn't distinguish an unknown account from one with no payments.
+  if (remaining === limit && field(await get(account), "account_id") !== address)
+    throw new Error("Unknown Horizon account.");
+  return { network, payments: payments.reverse(), reachedEnd: true };
+}
+
+function paymentRecords(page: unknown): unknown[] {
+  const records = field(field(page, "_embedded"), "records");
+  if (!Array.isArray(records)) throw new Error("Horizon did not return payment records.");
+  return records;
+}
+
+function advanceCursor(url: URL, last: unknown) {
+  const cursor = field(last, "paging_token");
+  if (typeof cursor !== "string" || !cursor || cursor === url.searchParams.get("cursor"))
+    throw new Error("Horizon did not advance the payment cursor.");
+  url.searchParams.set("cursor", cursor);
+}
+
+function collectPayment(record: unknown, address: string, payments: Payment[]) {
+  if (
+    !isObject(record) ||
+    typeof record.type !== "string" ||
+    !record.type ||
+    typeof record.transaction_hash !== "string" ||
+    !record.transaction_hash ||
+    typeof record.transaction_successful !== "boolean"
+  ) {
+    throw new Error("Horizon returned an incomplete operation.");
+  }
+  const hash = record.transaction_hash;
+  if (record.type === "payment" && record.transaction_successful && record.from === address)
+    payments.push(payout(record, hash));
+  return hash;
+}
+
+function paymentText(value: unknown) {
+  if (typeof value !== "string" || !value)
+    throw new Error("Horizon returned an incomplete payment.");
+  return value;
+}
+
+function transactionMemo(transaction: unknown) {
+  const type = paymentText(field(transaction, "memo_type"));
+  if (type === "none") return null;
+  const memo = field(transaction, "memo");
+  if (typeof memo !== "string") throw new Error("Horizon returned an incomplete payment.");
+  return `${type}:${memo}`;
+}
+
+function payout(op: Record<string, unknown>, hash: string): Payment {
+  const to = paymentText(op.to);
+  const amount = paymentText(op.amount);
+  const at = paymentText(op.created_at);
+  if (!/^\d+\.\d{7}$/.test(amount) || !Number.isFinite(Date.parse(at)))
+    throw new Error("Horizon returned an incomplete payment.");
+  const native = op.asset_type === "native";
+  return {
+    hash,
+    at,
+    recipient: paymentText(op.to_muxed ?? to),
+    asset: native ? "XLM" : `${paymentText(op.asset_code)}:${paymentText(op.asset_issuer)}`,
+    amount,
+    memo: transactionMemo(op.transaction),
+  };
+}
+
+async function get(url: URL): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
     let response: Response | undefined;
     try {
@@ -18,86 +111,15 @@ async function get(url: URL) {
         `Could not read Horizon history (${response ? `HTTP ${response.status}` : "no readable reply"}).`,
       );
     }
-    const retry = response?.headers.get("retry-after");
-    const delay = !retry
-      ? 250 * 2 ** attempt
-      : /^\d+$/.test(retry)
-        ? Number(retry) * 1_000
-        : Date.parse(retry) - Date.now();
-    await sleep(Math.min(10_000, Math.max(0, delay)));
+    await sleep(retryDelay(response?.headers.get("retry-after"), attempt));
   }
 }
 
-type JoinedPayment = Horizon.HorizonApi.PaymentOperationResponse & {
-  transaction: Horizon.HorizonApi.TransactionResponse;
-};
-
-function payout(op: JoinedPayment): Payment {
-  const { memo_type, memo } = op.transaction;
-  const native = op.asset_type === "native";
-  if (
-    !op.to ||
-    !/^\d+\.\d{7}$/.test(op.amount) ||
-    !Number.isFinite(Date.parse(op.created_at)) ||
-    (!native && (!op.asset_code || !op.asset_issuer)) ||
-    !memo_type ||
-    (memo_type !== "none" && typeof memo !== "string")
-  ) {
-    throw new Error("Horizon returned an incomplete payment.");
-  }
-  return {
-    hash: op.transaction_hash,
-    at: op.created_at,
-    recipient: op.to_muxed ?? op.to,
-    asset: native ? "XLM" : `${op.asset_code}:${op.asset_issuer}`,
-    amount: op.amount,
-    memo: memo_type === "none" ? null : `${memo_type}:${memo}`,
-  };
-}
-
-export async function history(horizon: URL, address: string, limit: number) {
-  if (!horizon.pathname.endsWith("/")) horizon.pathname += "/";
-  const { network_passphrase: network } = await get(horizon);
-  if (!network || typeof network !== "string")
-    throw new Error("Horizon did not identify its network.");
-  const account = new URL(`accounts/${address}`, horizon);
-  const url = new URL(`${account}/payments?order=desc&join=transactions`);
-  const payments: Payment[] = [];
-  let remaining = limit;
-  let oldestHash = "";
-  for (;;) {
-    // Look ahead one record to distinguish hitting the limit from exhausting the server's history.
-    const size = Math.min(200, remaining + 1);
-    url.searchParams.set("limit", String(size));
-    const records: Horizon.HorizonApi.BaseOperationResponse[] = (await get(url))._embedded.records;
-    if (!Array.isArray(records)) throw new Error("Horizon did not return payment records.");
-    for (const record of records) {
-      if (!remaining) {
-        // Operations of a transaction are contiguous, even across a page boundary.
-        while (payments.at(-1)?.hash === oldestHash) payments.pop();
-        return { network, payments: payments.reverse(), reachedEnd: false };
-      }
-      if (
-        !record.type ||
-        !record.transaction_hash ||
-        typeof record.transaction_successful !== "boolean"
-      ) {
-        throw new Error("Horizon returned an incomplete operation.");
-      }
-      remaining--;
-      oldestHash = record.transaction_hash;
-      if (record.type !== "payment" || !record.transaction_successful) continue;
-      const op = record as JoinedPayment;
-      if (op.from === address) payments.push(payout(op));
-    }
-    if (records.length < size) break;
-    const cursor = records.at(-1)!.paging_token;
-    if (!cursor || cursor === url.searchParams.get("cursor"))
-      throw new Error("Horizon did not advance the payment cursor.");
-    url.searchParams.set("cursor", cursor);
-  }
-  // An empty collection alone doesn't distinguish an unknown account from one with no payments.
-  if (remaining === limit && (await get(account)).account_id !== address)
-    throw new Error("Unknown Horizon account.");
-  return { network, payments: payments.reverse(), reachedEnd: true };
+function retryDelay(retry: string | null | undefined, attempt: number) {
+  const delay = !retry
+    ? 250 * 2 ** attempt
+    : /^\d+$/.test(retry)
+      ? Number(retry) * 1_000
+      : Date.parse(retry) - Date.now();
+  return Math.min(10_000, Math.max(0, delay));
 }
