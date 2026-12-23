@@ -370,10 +370,7 @@ describe("scan", { concurrency: 4 }, () => {
     assert.match(stdout, /LIKELY/);
     assert.match(stdout, /paid/);
     for (const i of [0, 1]) assert.ok(stdout.includes(hashOf(`nasty ${i}`)));
-    assert.doesNotMatch(
-      stdout + stderr,
-      /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/,
-    );
+    assert.doesNotMatch(stdout + stderr, /[[\p{Cc}\p{Cf}]--[\n\r]]/v);
   });
 
   test("scan finds the double payment that algol test caused", LIVE, async () => {

@@ -81,8 +81,13 @@ describe("README", () => {
   });
 
   test("covers every option, fault, verdict and variable", () => {
-    const cli = readFileSync("src/cli.ts", "utf8") + readFileSync("src/scan.ts", "utf8");
-    const options = [...cli.matchAll(/^\s+(\w+): \{ type: "/gm)].map(([, name]) => `--${name}`);
+    const source = readdirSync("src", { recursive: true })
+      .filter((name) => name.endsWith(".ts"))
+      .map((name) => readFileSync(join("src", name), "utf8"))
+      .join("\n");
+    const options = [...source.matchAll(/^\s+(\w+): \{ type: "(?:string|boolean)"/gm)].map(
+      ([, name]) => `--${name}`,
+    );
     assert.ok(options.length >= 7);
     const words = [
       ...options,

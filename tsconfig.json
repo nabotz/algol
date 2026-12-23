@@ -5,6 +5,10 @@
     "rootDir": "src",
     "outDir": "dist",
     "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "noEmitOnError": true,
     "skipLibCheck": true
   },

@@ -24,7 +24,7 @@ Even careful teams face this risk: in September 2026, the Stellar Disbursement P
 
 ## How to run
 
-You need Git, Node.js 22.12 or later, npm and access to Stellar Testnet.
+You need Git, Node.js 22.13 or later, npm and access to Stellar Testnet.
 
 ```sh
 git clone https://github.com/nabotz/algol.git
