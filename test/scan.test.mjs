@@ -29,6 +29,12 @@ test("an incomplete Horizon page cannot be reported as a clean scan", async (t) 
   const outgoing = payment({ tx: "payout", at: 0 });
   const page = (record) => ({ _embedded: { records: [record] } });
   const replies = [
+    [{}, "Cannot read properties of undefined (reading 'records')"],
+    [page(null), "Cannot read properties of null (reading 'type')"],
+    [
+      page(outgoing),
+      "Cannot destructure property 'memo_type' of 'op.transaction' as it is undefined.",
+    ],
     [{ _embedded: { records: {} } }, "Horizon did not return payment records."],
     [
       page({ ...outgoing, transaction_successful: "false" }),

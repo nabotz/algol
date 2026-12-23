@@ -1,12 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { field, isObject } from "./json.js";
+import { field, isObject, member } from "./json.js";
 import type { Payment } from "./repeats.js";
 
 export async function history(horizon: URL, address: string, limit: number) {
   if (!horizon.pathname.endsWith("/")) horizon.pathname += "/";
-  const network = field(await get(horizon), "network_passphrase");
-  if (!network || typeof network !== "string")
-    throw new Error("Horizon did not identify its network.");
+  const network = networkName(await get(horizon));
   const account = new URL(`accounts/${address}`, horizon);
   const url = new URL(`${account.href}/payments?order=desc&join=transactions`);
   const payments: Payment[] = [];
@@ -29,13 +27,24 @@ export async function history(horizon: URL, address: string, limit: number) {
     advanceCursor(url, records.at(-1));
   }
   // An empty collection alone doesn't distinguish an unknown account from one with no payments.
-  if (remaining === limit && field(await get(account), "account_id") !== address)
+  if (remaining === limit && member(await get(account), "account_id") !== address)
     throw new Error("Unknown Horizon account.");
   return { network, payments: payments.reverse(), reachedEnd: true };
 }
 
+function networkName(root: unknown) {
+  if (root === null)
+    throw new TypeError(
+      "Cannot destructure property 'network_passphrase' of '(intermediate value)' as it is null.",
+    );
+  const network = field(root, "network_passphrase");
+  if (!network || typeof network !== "string")
+    throw new Error("Horizon did not identify its network.");
+  return network;
+}
+
 function paymentRecords(page: unknown): unknown[] {
-  const records = field(field(page, "_embedded"), "records");
+  const records = member(member(page, "_embedded"), "records");
   if (!Array.isArray(records)) throw new Error("Horizon did not return payment records.");
   return records;
 }
@@ -48,10 +57,11 @@ function advanceCursor(url: URL, last: unknown) {
 }
 
 function collectPayment(record: unknown, address: string, payments: Payment[]) {
+  const type = member(record, "type");
   if (
     !isObject(record) ||
-    typeof record.type !== "string" ||
-    !record.type ||
+    typeof type !== "string" ||
+    !type ||
     typeof record.transaction_hash !== "string" ||
     !record.transaction_hash ||
     typeof record.transaction_successful !== "boolean"
@@ -59,7 +69,7 @@ function collectPayment(record: unknown, address: string, payments: Payment[]) {
     throw new Error("Horizon returned an incomplete operation.");
   }
   const hash = record.transaction_hash;
-  if (record.type === "payment" && record.transaction_successful && record.from === address)
+  if (type === "payment" && record.transaction_successful && record.from === address)
     payments.push(payout(record, hash));
   return hash;
 }
@@ -71,6 +81,10 @@ function paymentText(value: unknown) {
 }
 
 function transactionMemo(transaction: unknown) {
+  if (transaction === undefined || transaction === null)
+    throw new TypeError(
+      `Cannot destructure property 'memo_type' of 'op.transaction' as it is ${String(transaction)}.`,
+    );
   const type = paymentText(field(transaction, "memo_type"));
   if (type === "none") return null;
   const memo = field(transaction, "memo");
@@ -79,6 +93,7 @@ function transactionMemo(transaction: unknown) {
 }
 
 function payout(op: Record<string, unknown>, hash: string): Payment {
+  const memo = transactionMemo(op.transaction);
   const to = paymentText(op.to);
   const amount = paymentText(op.amount);
   const at = paymentText(op.created_at);
@@ -91,7 +106,7 @@ function payout(op: Record<string, unknown>, hash: string): Payment {
     recipient: paymentText(op.to_muxed ?? to),
     asset: native ? "XLM" : `${paymentText(op.asset_code)}:${paymentText(op.asset_issuer)}`,
     amount,
-    memo: transactionMemo(op.transaction),
+    memo,
   };
 }
 

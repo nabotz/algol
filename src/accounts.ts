@@ -12,7 +12,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { AlgolError, shareableReason } from "./errors.js";
-import { field } from "./json.js";
+import { member } from "./json.js";
 import { poll } from "./poll.js";
 
 const { SUCCESS, FAILED } = rpc.Api.GetTransactionStatus;
@@ -105,11 +105,10 @@ async function waitForHistory(horizon: URL, ledger: number) {
     return undefined;
   });
   for await (const root of roots) {
-    if (root === null) throw new Error("Missing Horizon root.");
-    const network = field(root, "network_passphrase");
+    const network = member(root, "network_passphrase");
     if (network !== undefined && network !== Networks.TESTNET)
       throw new AlgolError("Horizon is not on Stellar Testnet.");
-    const latest = field(root, "history_latest_ledger");
+    const latest = member(root, "history_latest_ledger");
     if ((typeof latest === "number" || typeof latest === "string") && Number(latest) >= ledger)
       return;
   }
