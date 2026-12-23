@@ -1,5 +1,16 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Account, Asset, BASE_FEE, Keypair, Networks, Operation, rpc, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import {
+  Account,
+  Asset,
+  BASE_FEE,
+  Keypair,
+  Networks,
+  Operation,
+  rpc,
+  type Transaction,
+  TransactionBuilder,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { AlgolError } from "./errors.js";
 import { poll } from "./poll.js";
 
@@ -16,18 +27,29 @@ async function fund(address: string) {
     // A lost response can leave the account funded before our next attempt.
     if (response.ok || body.includes("createAccountAlreadyExist")) return;
   }
-  throw new AlgolError(`Testnet Friendbot funding failed (${status ?? "no response"}); try again later.`);
+  throw new AlgolError(
+    `Testnet Friendbot funding failed (${status ?? "no response"}); try again later.`,
+  );
 }
 
 function accountKey(key: Keypair) {
   return xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: key.xdrAccountId() }));
 }
 
-export async function snapshot(server: rpc.Server, account: xdr.LedgerKey, minLedger: number, ...others: xdr.LedgerKey[]) {
+export async function snapshot(
+  server: rpc.Server,
+  account: xdr.LedgerKey,
+  minLedger: number,
+  ...others: xdr.LedgerKey[]
+) {
   const snapshots = poll(Date.now() + 30_000, () => server.getLedgerEntries(account, ...others));
   for await (const { entries, latestLedger } of snapshots) {
     const entry = entries.find(({ key }) => key.equals(account));
-    if (latestLedger >= minLedger && entries.length === 1 + others.length && entry?.val.type === "account") {
+    if (
+      latestLedger >= minLedger &&
+      entries.length === 1 + others.length &&
+      entry?.val.type === "account"
+    ) {
       return { ledger: latestLedger, sequence: entry.val.value.seqNum };
     }
   }
@@ -49,10 +71,12 @@ async function confirmSetup(server: rpc.Server, tx: Transaction) {
     const result = await server.getTransaction(hash).catch(() => undefined);
     if (result?.status === "SUCCESS") {
       const landed = TransactionBuilder.fromXdr(result.envelopeXdr, Networks.TESTNET);
-      if (Buffer.from(landed.hash()).toString("hex") !== hash) throw new AlgolError("RPC returned a different setup transaction.");
+      if (Buffer.from(landed.hash()).toString("hex") !== hash)
+        throw new AlgolError("RPC returned a different setup transaction.");
       return result.ledger;
     }
-    if (result?.status === "FAILED") throw new AlgolError("The setup transaction failed on the ledger.");
+    if (result?.status === "FAILED")
+      throw new AlgolError("The setup transaction failed on the ledger.");
     if (result && Number(result.latestLedgerCloseTime) > maxTime) {
       throw new AlgolError("The setup transaction expired without confirmation.");
     }
@@ -63,7 +87,10 @@ async function confirmSetup(server: rpc.Server, tx: Transaction) {
 
 async function waitForHistory(horizon: URL, ledger: number) {
   const roots = poll(Date.now() + 30_000, async () => {
-    const response = await fetch(horizon, { redirect: "error", signal: AbortSignal.timeout(15_000) });
+    const response = await fetch(horizon, {
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
     if (response.ok) return response.json();
     await response.body?.cancel();
   });
@@ -98,11 +125,15 @@ export async function setup(server: rpc.Server, horizon: URL, code: string): Pro
     if (issuer) {
       const { sequence } = await snapshot(server, accountKey(issuer), 0, payerKey, recipientKey);
       const source = new Account(issuer.publicKey(), sequence.toString());
-      const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+      const tx = new TransactionBuilder(source, {
+        fee: BASE_FEE,
+        networkPassphrase: Networks.TESTNET,
+      })
         .addOperation(Operation.changeTrust({ asset, source: payer.publicKey() }))
         .addOperation(Operation.changeTrust({ asset, source: recipient.publicKey() }))
         .addOperation(Operation.payment({ asset, destination: payer.publicKey(), amount: "10000" }))
-        .setTimeout(60).build();
+        .setTimeout(60)
+        .build();
       tx.sign(issuer, payer, recipient);
       ledger = await confirmSetup(server, tx);
       await waitForHistory(horizon, ledger);

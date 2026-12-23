@@ -15,7 +15,9 @@ function stopTree(child: ChildProcess) {
   if (process.platform === "win32") {
     if (child.exitCode !== null || child.signalCode !== null) return false;
     spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore", windowsHide: true, timeout: 5_000,
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 5_000,
     });
     // A wrapper can exit as its children die, leaving taskkill with a nonzero status.
     // The command's exit, not taskkill's, tells us whether it stopped.
@@ -31,7 +33,10 @@ function stopTree(child: ChildProcess) {
 }
 
 export async function run(
-  [command, ...args]: string[], env: NodeJS.ProcessEnv, timeout: number, start?: TrialControl["startRun"],
+  [command, ...args]: string[],
+  env: NodeJS.ProcessEnv,
+  timeout: number,
+  start?: TrialControl["startRun"],
 ): Promise<Run> {
   let child;
   try {
@@ -72,7 +77,9 @@ export async function run(
     if (stopping) {
       detach();
       // Windows and wrappers can report a nonzero exit instead of a signal.
-      return code === 0 ? { exitCode: 0, timedOut: false } : { exitCode: null, timedOut: false, killed: true };
+      return code === 0
+        ? { exitCode: 0, timedOut: false }
+        : { exitCode: null, timedOut: false, killed: true };
     }
     if (signal) stopTree(child);
     await closed;
@@ -85,7 +92,12 @@ export async function run(
   }
 }
 
-export async function runApp(proxy: TrialControl, command: string[], env: NodeJS.ProcessEnv, timeout: number) {
+export async function runApp(
+  proxy: TrialControl,
+  command: string[],
+  env: NodeJS.ProcessEnv,
+  timeout: number,
+) {
   async function attempt() {
     const result = await run(command, env, timeout, proxy.startRun);
     proxy.endRun(result);
@@ -94,7 +106,8 @@ export async function runApp(proxy: TrialControl, command: string[], env: NodeJS
   try {
     const first = await attempt();
     await proxy.disarm();
-    if (first.killed || (first.exitCode !== null && first.exitCode !== 0)) return [first, await attempt()];
+    if (first.killed || (first.exitCode !== null && first.exitCode !== 0))
+      return [first, await attempt()];
     return [first];
   } finally {
     await proxy.close();

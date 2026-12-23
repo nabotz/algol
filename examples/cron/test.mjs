@@ -8,10 +8,15 @@ const server = cronServer(file).listen(0, "127.0.0.1");
 await once(server, "listening");
 try {
   if (!existsSync(file)) {
-    const job = { destination: process.env.STELLAR_DESTINATION, amount: process.env.STELLAR_AMOUNT };
+    const job = {
+      destination: process.env.STELLAR_DESTINATION,
+      amount: process.env.STELLAR_AMOUNT,
+    };
     writeFileSync(file, JSON.stringify([job]));
   }
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/cron`, { method: "POST" });
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/cron`, {
+    method: "POST",
+  });
   process.exitCode = response.ok && (await response.json()).paid ? 0 : 1;
 } finally {
   server.close();

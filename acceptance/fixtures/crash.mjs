@@ -15,8 +15,17 @@ const server = new rpc.Server(env.STELLAR_RPC_URL);
 
 async function build() {
   const payer = Keypair.fromSecret(env.STELLAR_SECRET);
-  const tx = new TransactionBuilder(await server.getAccount(payer.publicKey()), { fee: BASE_FEE, networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE })
-    .addOperation(Operation.payment({ destination: env.STELLAR_DESTINATION, asset: Asset.native(), amount: env.STELLAR_AMOUNT }))
+  const tx = new TransactionBuilder(await server.getAccount(payer.publicKey()), {
+    fee: BASE_FEE,
+    networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE,
+  })
+    .addOperation(
+      Operation.payment({
+        destination: env.STELLAR_DESTINATION,
+        asset: Asset.native(),
+        amount: env.STELLAR_AMOUNT,
+      }),
+    )
     .setTimeout(60)
     .build();
   tx.sign(payer);
@@ -50,10 +59,14 @@ async function parent() {
   if (existsSync(heartbeat)) {
     const before = readFileSync(heartbeat, "utf8");
     await sleep(2000);
-    if (readFileSync(heartbeat, "utf8") !== before) throw new Error("the child of the first run is still alive");
+    if (readFileSync(heartbeat, "utf8") !== before)
+      throw new Error("the child of the first run is still alive");
     return;
   }
-  const [code] = await once(spawn(process.execPath, [process.argv[1], "child"], { stdio: "inherit" }), "exit");
+  const [code] = await once(
+    spawn(process.execPath, [process.argv[1], "child"], { stdio: "inherit" }),
+    "exit",
+  );
   if (code !== 0) throw new Error("the child failed");
 }
 

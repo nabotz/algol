@@ -27,15 +27,17 @@ const problems = {
     type: "https://stellar.org/horizon-errors/not_found",
     title: "Resource Missing",
     status: 404,
-    detail: "The resource at the url requested was not found.  This usually occurs for one of two reasons:  "
-      + "The url requested is not valid, or no data in our database could be found with the parameters provided.",
+    detail:
+      "The resource at the url requested was not found.  This usually occurs for one of two reasons:  " +
+      "The url requested is not valid, or no data in our database could be found with the parameters provided.",
   },
   504: {
     type: "https://stellar.org/horizon-errors/timeout",
     title: "Timeout",
     status: 504,
-    detail: "Your request timed out before completing.  Please try your request again. If you are submitting "
-      + "a transaction make sure you are sending exactly the same transaction (with the same sequence number).",
+    detail:
+      "Your request timed out before completing.  Please try your request again. If you are submitting " +
+      "a transaction make sure you are sending exactly the same transaction (with the same sequence number).",
   },
 };
 

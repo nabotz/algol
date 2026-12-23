@@ -4,7 +4,14 @@
 //   three-times  pays the requested asset three times in a row
 //   xlm          pays XLM, whatever it was asked to pay
 //   own-issuer   pays a token with the right code from the wrong issuer, which the recipient does not trust
-import { Asset, BASE_FEE, Horizon, Keypair, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import {
+  Asset,
+  BASE_FEE,
+  Horizon,
+  Keypair,
+  Operation,
+  TransactionBuilder,
+} from "@stellar/stellar-sdk";
 
 const mode = process.argv[2];
 const env = process.env;
@@ -17,15 +24,26 @@ const [asset, times] = {
 }[mode]();
 
 const account = await horizon.loadAccount(payer.publicKey());
-const held = account.balances.find((b) => b.asset_code === env.STELLAR_ASSET_CODE && b.asset_issuer === env.STELLAR_ASSET_ISSUER);
+const held = account.balances.find(
+  (b) => b.asset_code === env.STELLAR_ASSET_CODE && b.asset_issuer === env.STELLAR_ASSET_ISSUER,
+);
 if (held?.balance !== "10000.0000000") {
   console.error(`unexpected balance: ${held?.balance ?? "no trustline"}`);
   process.exit(4);
 }
 try {
   for (let i = 0; i < times; i++) {
-    const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE })
-      .addOperation(Operation.payment({ destination: env.STELLAR_DESTINATION, asset, amount: env.STELLAR_AMOUNT }))
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE,
+    })
+      .addOperation(
+        Operation.payment({
+          destination: env.STELLAR_DESTINATION,
+          asset,
+          amount: env.STELLAR_AMOUNT,
+        }),
+      )
       .setTimeout(120)
       .build();
     tx.sign(payer);

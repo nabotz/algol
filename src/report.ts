@@ -25,7 +25,13 @@ export async function prepareReport(file: string): Promise<SaveReport> {
   return save;
 }
 
-const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const entities: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
 function escape(value: string | number) {
   return String(value).replace(/[&<>"']/g, (c) => entities[c]);
 }
@@ -53,8 +59,11 @@ function summary(trials: ReportTrial[], incomplete: boolean) {
   if (incomplete || trials.some((t) => t.verdict === "UNKNOWN")) {
     return `<h1>We can’t rule out a double payment.</h1><p>Algol couldn’t verify every trial.</p>`;
   }
-  const mismatch = trials.find((t) => t.verdict === "FALSE_SUCCESS" || t.verdict === "FALSE_FAILURE");
-  if (mismatch) return `<h1>No double payment was seen.</h1><p>But the app’s answer disagreed with the ledger.</p>`;
+  const mismatch = trials.find(
+    (t) => t.verdict === "FALSE_SUCCESS" || t.verdict === "FALSE_FAILURE",
+  );
+  if (mismatch)
+    return `<h1>No double payment was seen.</h1><p>But the app’s answer disagreed with the ledger.</p>`;
   if (trials.some((t) => t.verdict === "NOT_PAID")) {
     return `<h1>No double payment was seen.</h1><p>At least one trial ended without a payment.</p>`;
   }
@@ -69,34 +78,49 @@ function answer(run: Run) {
 
 function describe(event: TrialEvent, payments: Payment[]) {
   switch (event.type) {
-    case "run-started": return event.run === 1 ? "The app started." : "Algol started the app again with the same command.";
-    case "app-killed": return "Algol stopped the app as soon as Stellar accepted the transaction.";
+    case "run-started":
+      return event.run === 1
+        ? "The app started."
+        : "Algol started the app again with the same command.";
+    case "app-killed":
+      return "Algol stopped the app as soon as Stellar accepted the transaction.";
     case "run-ended":
-      if (event.exitCode === null) return event.timedOut ? "The app ran out of time." : "The app gave no answer.";
+      if (event.exitCode === null)
+        return event.timedOut ? "The app ran out of time." : "The app gave no answer.";
       return `The app reported “${answer(event).toLowerCase()}” (exit ${event.exitCode}).`;
-    case "submitted": return `The app sent a transaction through ${event.api === "rpc" ? "RPC" : "Horizon"}.`;
-    case "not-sent": return "Algol cut the connection before sending the transaction.";
-    case "reply-lost": return payments.some((p) => p.hash === event.hash)
-      ? "The payment went through, but the app never got the reply."
-      : "The transaction reached the ledger, but the app never got the reply.";
-    case "status-hidden": return "The app asked for the result. Algol replied “not found”.";
+    case "submitted":
+      return `The app sent a transaction through ${event.api === "rpc" ? "RPC" : "Horizon"}.`;
+    case "not-sent":
+      return "Algol cut the connection before sending the transaction.";
+    case "reply-lost":
+      return payments.some((p) => p.hash === event.hash)
+        ? "The payment went through, but the app never got the reply."
+        : "The transaction reached the ledger, but the app never got the reply.";
+    case "status-hidden":
+      return "The app asked for the result. Algol replied “not found”.";
   }
 }
 
 function steps({ events, payments }: ReportTrial) {
-  return events.map((event) => {
-    const hash = "hash" in event ? ` <code>${escape(event.hash.slice(0, 8))}…</code>` : "";
-    const count = event.count ? ` <strong>(${escape(event.count)} times)</strong>` : "";
-    return `<li>${time(event.at, true)}<span>Run ${escape(event.run)}</span>
+  return events
+    .map((event) => {
+      const hash = "hash" in event ? ` <code>${escape(event.hash.slice(0, 8))}…</code>` : "";
+      const count = event.count ? ` <strong>(${escape(event.count)} times)</strong>` : "";
+      return `<li>${time(event.at, true)}<span>Run ${escape(event.run)}</span>
       <div>${escape(describe(event, payments))}${count}${hash}</div></li>`;
-  }).join("");
+    })
+    .join("");
 }
 
 function receipts(payments: Payment[]) {
   if (!payments.length) return "";
-  return `<h3>Payments on the ledger</h3><ol class="receipts">${payments.map(({ hash, ledger, at }, i) => `
+  return `<h3>Payments on the ledger</h3><ol class="receipts">${payments
+    .map(
+      ({ hash, ledger, at }, i) => `
     <li><strong>Payment ${i + 1}</strong> · Ledger ${escape(ledger)} ${time(at)}
-      <a href="https://stellar.expert/explorer/testnet/tx/${escape(hash)}">${escape(hash)}</a></li>`).join("")}</ol>`;
+      <a href="https://stellar.expert/explorer/testnet/tx/${escape(hash)}">${escape(hash)}</a></li>`,
+    )
+    .join("")}</ol>`;
 }
 
 const scenarios = {
@@ -113,7 +137,9 @@ function section(trial: ReportTrial, i: number) {
   const tone = verdict === "PASS" ? "good" : unknown || verdict === "NOT_PAID" ? "caution" : "bad";
   const count = payments.length;
   const total = `${count} ${count === 1 ? "payment" : "payments"}, ${paymentAmount(trial, count)}`;
-  const said = runs.map((run, index) => index ? answer(run).toLowerCase() : answer(run)).join(", then ");
+  const said = runs
+    .map((run, index) => (index ? answer(run).toLowerCase() : answer(run)))
+    .join(", then ");
   return `<section data-fault="${escape(fault)}" data-verdict="${escape(verdict)}" id="trial-${i + 1}">
     <div class="row"><span>Trial ${i + 1} <code>${escape(fault)}</code></span><b class="${tone}">${escape(verdict)}</b></div>
     <h2>${unknown ? "Outcome not proven" : escape(scenarios[fault])}</h2>

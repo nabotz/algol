@@ -13,8 +13,17 @@ if (existsSync(marker)) process.exit(0);
 const payer = Keypair.fromSecret(env.STELLAR_SECRET);
 const server = new rpc.Server(env.STELLAR_RPC_URL);
 const direct = new rpc.Server("https://soroban-testnet.stellar.org");
-const tx = new TransactionBuilder(await server.getAccount(payer.publicKey()), { fee: BASE_FEE, networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE })
-  .addOperation(Operation.payment({ destination: env.STELLAR_DESTINATION, asset: Asset.native(), amount: env.STELLAR_AMOUNT }))
+const tx = new TransactionBuilder(await server.getAccount(payer.publicKey()), {
+  fee: BASE_FEE,
+  networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE,
+})
+  .addOperation(
+    Operation.payment({
+      destination: env.STELLAR_DESTINATION,
+      asset: Asset.native(),
+      amount: env.STELLAR_AMOUNT,
+    }),
+  )
   .setTimeout(120)
   .build();
 tx.sign(payer);

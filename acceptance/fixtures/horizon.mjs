@@ -11,7 +11,16 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Account, Asset, BASE_FEE, Horizon, Keypair, Operation, TransactionBuilder, rpc } from "@stellar/stellar-sdk";
+import {
+  Account,
+  Asset,
+  BASE_FEE,
+  Horizon,
+  Keypair,
+  Operation,
+  TransactionBuilder,
+  rpc,
+} from "@stellar/stellar-sdk";
 
 const mode = process.argv[2];
 const env = process.env;
@@ -21,8 +30,13 @@ const horizon = new Horizon.Server(env.STELLAR_HORIZON_URL);
 async function build({ amount = env.STELLAR_AMOUNT, skip = 0n, seconds = 120 } = {}) {
   const { sequence } = await horizon.loadAccount(payer.publicKey());
   const source = new Account(payer.publicKey(), String(BigInt(sequence) + skip));
-  const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE })
-    .addOperation(Operation.payment({ destination: env.STELLAR_DESTINATION, asset: Asset.native(), amount }))
+  const tx = new TransactionBuilder(source, {
+    fee: BASE_FEE,
+    networkPassphrase: env.STELLAR_NETWORK_PASSPHRASE,
+  })
+    .addOperation(
+      Operation.payment({ destination: env.STELLAR_DESTINATION, asset: Asset.native(), amount }),
+    )
     .setTimeout(seconds)
     .build();
   tx.sign(payer);

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { provesAbsence, resolveSubmission } from "../dist/ledger.js";
 
-const missing = { status: "NOT_FOUND", oldestLedger: 42, latestLedger: 60, latestLedgerCloseTime: "1001" };
+const missing = {
+  status: "NOT_FOUND",
+  oldestLedger: 42,
+  latestLedger: 60,
+  latestLedgerCloseTime: "1001",
+};
 
 test("only a complete history through a close strictly after maxTime proves absence", () => {
   assert.equal(provesAbsence(missing, 42, 1000), true);

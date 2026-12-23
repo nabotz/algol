@@ -25,13 +25,25 @@ export type TrialControl = {
 
 async function post(url: URL, body: string, contentType: string, timeout: number) {
   const response = await fetch(url, {
-    method: "POST", headers: { "content-type": contentType }, body,
-    redirect: "manual", signal: AbortSignal.timeout(timeout),
+    method: "POST",
+    headers: { "content-type": contentType },
+    body,
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeout),
   });
-  return { status: response.status, type: response.headers.get("content-type"), body: await response.text() };
+  return {
+    status: response.status,
+    type: response.headers.get("content-type"),
+    body: await response.text(),
+  };
 }
 
-export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Fault, startLedger: number, timeout: number) {
+export async function startProxy(
+  { rpc, horizon, tls }: ProxyConfig,
+  fault: Fault,
+  startLedger: number,
+  timeout: number,
+) {
   const submissions = new Map<string, Submission>();
   const active = new Set<Promise<void>>();
   const evidence = { faultHits: 0, problem: undefined as string | undefined };
@@ -60,21 +72,31 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
   }
 
   // Stream unrelated Horizon traffic, including event streams, without parsing it.
-  function passThrough(req: IncomingMessage, res: ServerResponse, url: URL, path: string, run: number) {
+  function passThrough(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    path: string,
+    run: number,
+  ) {
     const hash = /^\/transactions\/([a-f0-9]{64})$/i.exec(path)?.[1].toLowerCase();
     const hide = fault === "hide-status" && req.method === "GET" && hash && submissions.has(hash);
     const request = url.protocol === "https:" ? httpsRequest : httpRequest;
-    const upstream = request(url, { method: req.method, headers: { ...req.headers, host: url.host } }, (reply) => {
-      if (hide && reply.statusCode === 200) {
-        reply.resume();
-        record(run, { type: "status-hidden", hash });
-        evidence.faultHits++;
-        horizonProblem(res, 404);
-        return;
-      }
-      res.writeHead(reply.statusCode!, reply.headers);
-      reply.pipe(res);
-    });
+    const upstream = request(
+      url,
+      { method: req.method, headers: { ...req.headers, host: url.host } },
+      (reply) => {
+        if (hide && reply.statusCode === 200) {
+          reply.resume();
+          record(run, { type: "status-hidden", hash });
+          evidence.faultHits++;
+          horizonProblem(res, 404);
+          return;
+        }
+        res.writeHead(reply.statusCode!, reply.headers);
+        reply.pipe(res);
+      },
+    );
     upstream.on("error", () => res.destroy());
     res.once("close", () => upstream.destroy());
     req.pipe(upstream);
@@ -94,7 +116,10 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
     const call = api === "rpc" ? JSON.parse(body) : undefined;
     let sub: Submission | undefined;
     if (api === "horizon" || call.method === "sendTransaction") {
-      const envelope = api === "rpc" ? call.params.transaction : new URLSearchParams(body).get("tx") ?? url.searchParams.get("tx");
+      const envelope =
+        api === "rpc"
+          ? call.params.transaction
+          : (new URLSearchParams(body).get("tx") ?? url.searchParams.get("tx"));
       const { tx, hash } = decode(envelope);
       if (fault === "drop-before") {
         record(run, { type: "not-sent", api, hash });
@@ -110,7 +135,9 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
       }
     }
 
-    const type = req.headers["content-type"] ?? (api === "rpc" ? "application/json" : "application/x-www-form-urlencoded");
+    const type =
+      req.headers["content-type"] ??
+      (api === "rpc" ? "application/json" : "application/x-www-form-urlencoded");
     const reply = await post(url, body, type, sync ? 60_000 : 15_000).catch(() => undefined);
     if (!reply) {
       // The upstream may have received the transaction before the connection failed.
@@ -120,12 +147,16 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
       return;
     }
     if (sub) {
-      const pending = api === "rpc"
-        ? ["PENDING", "DUPLICATE"].includes(JSON.parse(reply.body).result?.status)
-        : !horizonRefused(reply.status, reply.body);
+      const pending =
+        api === "rpc"
+          ? ["PENDING", "DUPLICATE"].includes(JSON.parse(reply.body).result?.status)
+          : !horizonRefused(reply.status, reply.body);
       // A refusal on a retry must not erase another attempt at the same hash.
       if (pending) sub.needsLookup = true;
-      if (pending && (fault === "crash" || fault === "drop-send" || (fault === "hide-status" && sync))) {
+      if (
+        pending &&
+        (fault === "crash" || fault === "drop-send" || (fault === "hide-status" && sync))
+      ) {
         const deadline = Date.now() + Math.min(timeout, 30_000);
         if (fault === "crash") {
           if (!crash) {
@@ -135,8 +166,11 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
           // Never write or cut an accepted reply: even a socket error could run the app's catch block.
           if (!crash.accepted.has(sub)) {
             crash.accepted.add(sub);
-            const receipt = await resolveSubmission(rpc, sub, startLedger, deadline).catch(() => undefined);
-            if (!receipt || receipt.status === "NOT_FOUND" || Date.now() > deadline) crash.missing = sub.hash;
+            const receipt = await resolveSubmission(rpc, sub, startLedger, deadline).catch(
+              () => undefined,
+            );
+            if (!receipt || receipt.status === "NOT_FOUND" || Date.now() > deadline)
+              crash.missing = sub.hash;
           }
           return;
         }
@@ -150,14 +184,28 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
           return;
         }
       }
-    } else if (reply.status === 200 && fault === "hide-status" && call.method === "getTransaction" && submissions.has(call.params.hash)) {
+    } else if (
+      reply.status === 200 &&
+      fault === "hide-status" &&
+      call.method === "getTransaction" &&
+      submissions.has(call.params.hash)
+    ) {
       const { id, result } = JSON.parse(reply.body);
       if (result && result.status !== "NOT_FOUND") {
         record(run, { type: "status-hidden", hash: call.params.hash });
         const { latestLedger, latestLedgerCloseTime, oldestLedger, oldestLedgerCloseTime } = result;
-        reply.body = JSON.stringify({ jsonrpc: "2.0", id, result: {
-          status: "NOT_FOUND", txHash: call.params.hash, latestLedger, latestLedgerCloseTime, oldestLedger, oldestLedgerCloseTime,
-        } });
+        reply.body = JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            status: "NOT_FOUND",
+            txHash: call.params.hash,
+            latestLedger,
+            latestLedgerCloseTime,
+            oldestLedger,
+            oldestLedgerCloseTime,
+          },
+        });
         evidence.faultHits++;
       }
     }
@@ -181,15 +229,19 @@ export async function startProxy({ rpc, horizon, tls }: ProxyConfig, fault: Faul
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
-    if (!address || typeof address === "string") throw new AlgolError("Unable to bind the local proxy.");
+    if (!address || typeof address === "string")
+      throw new AlgolError("Unable to bind the local proxy.");
     return `https://127.0.0.1:${address.port}`;
   }
 
   async function disarm() {
     while (active.size) await Promise.all(active);
     if (fault === "crash" && crash) {
-      if (timedOut) evidence.problem = "The command did not stop in time after Stellar accepted the transaction.";
-      else if (crash.missing) evidence.problem = `Could not confirm that ${crash.missing} reached a ledger in time.`;
+      if (timedOut)
+        evidence.problem =
+          "The command did not stop in time after Stellar accepted the transaction.";
+      else if (crash.missing)
+        evidence.problem = `Could not confirm that ${crash.missing} reached a ledger in time.`;
       else evidence.faultHits = 1;
     }
     fault = "none";

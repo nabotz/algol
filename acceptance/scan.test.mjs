@@ -11,14 +11,31 @@ const text = (value) => ["text", value];
 /** Ordinary payouts, each with its own reference, one every ten minutes. */
 const payouts = (count, start = 0) =>
   Array.from({ length: count }, (_, i) =>
-    payment({ tx: `payout ${i}`, at: start + i * 600, to: `worker ${i}`, amount: `${i + 1}.0000000`, memo: text(`order ${i}`) }),
+    payment({
+      tx: `payout ${i}`,
+      at: start + i * 600,
+      to: `worker ${i}`,
+      amount: `${i + 1}.0000000`,
+      memo: text(`order ${i}`),
+    }),
   );
 
 async function scan(payments, { options = [], fail, address = PAYER, json = true } = {}) {
   const horizon = await startHorizon(PAYER, payments, { fail });
   try {
-    const result = await algol(["scan", address, "--horizon", horizon.url, ...options, ...(json ? ["--json"] : [])]);
-    return { ...result, report: json && result.code !== 2 ? JSON.parse(result.stdout) : undefined, requests: horizon.requests };
+    const result = await algol([
+      "scan",
+      address,
+      "--horizon",
+      horizon.url,
+      ...options,
+      ...(json ? ["--json"] : []),
+    ]);
+    return {
+      ...result,
+      report: json && result.code !== 2 ? JSON.parse(result.stdout) : undefined,
+      requests: horizon.requests,
+    };
   } finally {
     horizon.close();
   }
@@ -29,7 +46,13 @@ const levels = (report) => report.findings.map((finding) => finding.level);
 describe("scan", { concurrency: 4 }, () => {
   test("a payment reference that was paid twice is LIKELY", async () => {
     const twice = [100_000, 100_050].map((at, i) =>
-      payment({ tx: `twice ${i}`, at, amount: "25.5000000", memo: text("claim 7"), asset: ["USDC", "issuer"] }),
+      payment({
+        tx: `twice ${i}`,
+        at,
+        amount: "25.5000000",
+        memo: text("claim 7"),
+        asset: ["USDC", "issuer"],
+      }),
     );
     const { code, report } = await scan([...payouts(30), ...twice]);
     assert.equal(code, 1);
@@ -60,7 +83,12 @@ describe("scan", { concurrency: 4 }, () => {
 
   test("three payments of one reference are one finding, and extra is exact", async () => {
     const thrice = [0, 300, 900].map((at, i) =>
-      payment({ tx: `thrice ${i}`, at: 50_000 + at, amount: "922337203685.4775807", memo: ["id", "42"] }),
+      payment({
+        tx: `thrice ${i}`,
+        at: 50_000 + at,
+        amount: "922337203685.4775807",
+        memo: ["id", "42"],
+      }),
     );
     const { report } = await scan([...payouts(30), ...thrice]);
     assert.deepEqual(levels(report), ["LIKELY"]);
@@ -73,32 +101,50 @@ describe("scan", { concurrency: 4 }, () => {
   test("a payroll batch that was sent twice is LIKELY for every recipient", async () => {
     const batch = [0, 90].flatMap((gap, i) =>
       ["ana", "budi", "budi", "citra"].map((to) =>
-        payment({ tx: `payroll ${i}`, at: 65_000 + gap, to, amount: `${to.length}.5000000`, memo: text("payroll dec") }),
+        payment({
+          tx: `payroll ${i}`,
+          at: 65_000 + gap,
+          to,
+          amount: `${to.length}.5000000`,
+          memo: text("payroll dec"),
+        }),
       ),
     );
     const { report } = await scan([...payouts(30), ...batch]);
     assert.deepEqual(levels(report), ["LIKELY", "LIKELY", "LIKELY"]);
-    const extra = Object.fromEntries(report.findings.map((finding) => [finding.recipient, finding.extra]));
+    const extra = Object.fromEntries(
+      report.findings.map((finding) => [finding.recipient, finding.extra]),
+    );
     assert.deepEqual(extra, {
       [account("ana")]: "3.5000000",
       [account("budi")]: "9.0000000",
       [account("citra")]: "5.5000000",
     });
     for (const { payments } of report.findings) {
-      assert.deepEqual(payments.map((p) => p.hash), [hashOf("payroll 0"), hashOf("payroll 1")]);
+      assert.deepEqual(
+        payments.map((p) => p.hash),
+        [hashOf("payroll 0"), hashOf("payroll 1")],
+      );
     }
   });
 
   test("a later payment outside the window is left out of the finding", async () => {
-    const mixed = [0, 40, 9 * HOUR].map((gap, i) => payment({ tx: `mixed ${i}`, at: 30_000 + gap }));
+    const mixed = [0, 40, 9 * HOUR].map((gap, i) =>
+      payment({ tx: `mixed ${i}`, at: 30_000 + gap }),
+    );
     const { report } = await scan([...payouts(30), ...mixed]);
     assert.deepEqual(levels(report), ["POSSIBLE"]);
-    assert.deepEqual(report.findings[0].payments.map((p) => p.hash), [hashOf("mixed 0"), hashOf("mixed 1")]);
+    assert.deepEqual(
+      report.findings[0].payments.map((p) => p.hash),
+      [hashOf("mixed 0"), hashOf("mixed 1")],
+    );
     assert.equal(report.findings[0].extra, "10.0000000");
   });
 
   test("a reference that comes back after more than a day is not reported", async () => {
-    const late = [0, 25 * HOUR].map((at, i) => payment({ tx: `late ${i}`, at, memo: text("invoice 9") }));
+    const late = [0, 25 * HOUR].map((at, i) =>
+      payment({ tx: `late ${i}`, at, memo: text("invoice 9") }),
+    );
     const { code, report } = await scan([...payouts(30), ...late]);
     assert.equal(code, 0);
     assert.deepEqual(report.findings, []);
@@ -106,7 +152,13 @@ describe("scan", { concurrency: 4 }, () => {
 
   test("a deposit tag with several amounts is not a reference", async () => {
     const deposits = ["5", "5", "8"].map((amount, i) =>
-      payment({ tx: `deposit ${i}`, at: 40_000 + i * HOUR, to: "exchange", amount: `${amount}.0000000`, memo: text("tag 551") }),
+      payment({
+        tx: `deposit ${i}`,
+        at: 40_000 + i * HOUR,
+        to: "exchange",
+        amount: `${amount}.0000000`,
+        memo: text("tag 551"),
+      }),
     );
     const { code, report } = await scan([...payouts(30), ...deposits]);
     assert.equal(code, 0);
@@ -115,7 +167,12 @@ describe("scan", { concurrency: 4 }, () => {
 
   test("an account that always reuses its memos has no references", async () => {
     const habit = Array.from({ length: 24 }, (_, i) =>
-      payment({ tx: `habit ${i}`, at: i * HOUR, to: `friend ${i >> 1}`, memo: text(`note ${i >> 1}`) }),
+      payment({
+        tx: `habit ${i}`,
+        at: i * HOUR,
+        to: `friend ${i >> 1}`,
+        memo: text(`note ${i >> 1}`),
+      }),
     );
     const { report } = await scan(habit);
     assert.deepEqual(report.findings, []);
@@ -137,12 +194,16 @@ describe("scan", { concurrency: 4 }, () => {
   });
 
   test("a routine that always sends the same payment is not a retry", async () => {
-    const routine = Array.from({ length: 20 }, (_, i) => payment({ tx: `routine ${i}`, at: i * 40, to: "bob" }));
+    const routine = Array.from({ length: 20 }, (_, i) =>
+      payment({ tx: `routine ${i}`, at: i * 40, to: "bob" }),
+    );
     assert.deepEqual((await scan(routine)).report.findings, []);
   });
 
   test("a burst of quick retries is one finding", async () => {
-    const burst = [0, 15, 30, 45, 60].map((gap, i) => payment({ tx: `burst ${i}`, at: 70_000 + gap }));
+    const burst = [0, 15, 30, 45, 60].map((gap, i) =>
+      payment({ tx: `burst ${i}`, at: 70_000 + gap }),
+    );
     const { report } = await scan([...payouts(30), ...burst]);
     assert.deepEqual(levels(report), ["POSSIBLE"]);
     assert.equal(report.findings[0].payments.length, 5);
@@ -151,26 +212,42 @@ describe("scan", { concurrency: 4 }, () => {
 
   test("a regular salary that went out twice once is found", async () => {
     const day = 24 * HOUR;
-    const months = Array.from({ length: 12 }, (_, i) => payment({ tx: `month ${i}`, at: i * 30 * day, to: "dewi", amount: "500.0000000" }));
-    const again = payment({ tx: "month 7 again", at: 7 * 30 * day + 45, to: "dewi", amount: "500.0000000" });
+    const months = Array.from({ length: 12 }, (_, i) =>
+      payment({ tx: `month ${i}`, at: i * 30 * day, to: "dewi", amount: "500.0000000" }),
+    );
+    const again = payment({
+      tx: "month 7 again",
+      at: 7 * 30 * day + 45,
+      to: "dewi",
+      amount: "500.0000000",
+    });
     const { report } = await scan([...months, again]);
     assert.deepEqual(levels(report), ["POSSIBLE"]);
-    assert.deepEqual(report.findings[0].payments.map((p) => p.hash), [hashOf("month 7"), hashOf("month 7 again")]);
+    assert.deepEqual(
+      report.findings[0].payments.map((p) => p.hash),
+      [hashOf("month 7"), hashOf("month 7 again")],
+    );
   });
 
   test("a batch that the limit cuts in half is not judged", async () => {
     // The newer batch pays four people, the older one pays the same four and a fifth. Half of it is out of reach.
-    const batch = (tx, at, people) => people.map((to) => payment({ tx, at, to, memo: text("payroll") }));
+    const batch = (tx, at, people) =>
+      people.map((to) => payment({ tx, at, to, memo: text("payroll") }));
     const older = batch("older", 10_000, ["eka", "ana", "budi", "citra", "dewi"]);
     const newer = batch("newer", 10_000 + 2 * HOUR, ["ana", "budi", "citra", "dewi"]);
-    const { report } = await scan([...older, ...newer, ...payouts(30, 100_000)], { options: ["--limit", "38"] });
+    const { report } = await scan([...older, ...newer, ...payouts(30, 100_000)], {
+      options: ["--limit", "38"],
+    });
     assert.equal(report.reachedEnd, false);
     assert.equal(report.checked, 34);
     assert.deepEqual(report.findings, []);
   });
 
   test("only what this account really sent is compared", async () => {
-    const pair = (name, change) => [0, 30].map((at, i) => payment({ tx: `${name} ${i}`, at: 60_000 + at, to: name, ...change(i) }));
+    const pair = (name, change) =>
+      [0, 30].map((at, i) =>
+        payment({ tx: `${name} ${i}`, at: 60_000 + at, to: name, ...change(i) }),
+      );
     const { code, report } = await scan([
       ...payouts(30),
       ...pair("incoming", () => ({ from: account("someone else"), to: "payer" })),
@@ -202,11 +279,15 @@ describe("scan", { concurrency: 4 }, () => {
   test("an account without payments gives an empty scan", async () => {
     const { code, report } = await scan([]);
     assert.equal(code, 0);
-    assert.deepEqual([report.checked, report.from, report.to, report.reachedEnd], [0, null, null, true]);
+    assert.deepEqual(
+      [report.checked, report.from, report.to, report.reachedEnd],
+      [0, null, null, true],
+    );
   });
 
   test("findings are sorted by level, then newest first", async () => {
-    const at = (name, start, memo) => [0, 30].map((gap) => payment({ tx: `${name} ${gap}`, at: start + gap, to: name, memo }));
+    const at = (name, start, memo) =>
+      [0, 30].map((gap) => payment({ tx: `${name} ${gap}`, at: start + gap, to: name, memo }));
     const { report } = await scan([
       ...payouts(30),
       ...at("old possible", 1_000),
@@ -222,8 +303,14 @@ describe("scan", { concurrency: 4 }, () => {
 
   test("an account that repeats payments all the time is marked as noisy", async () => {
     const pairs = (count) =>
-      Array.from({ length: count }, (_, i) => [0, 20].map((gap) => payment({ tx: `dust ${i} ${gap}`, at: 20_000 + i * HOUR + gap, to: `player ${i}` }))).flat();
-    const reference = [0, 50].map((gap) => payment({ tx: `claim ${gap}`, at: 90_000 + gap, memo: text("claim 7") }));
+      Array.from({ length: count }, (_, i) =>
+        [0, 20].map((gap) =>
+          payment({ tx: `dust ${i} ${gap}`, at: 20_000 + i * HOUR + gap, to: `player ${i}` }),
+        ),
+      ).flat();
+    const reference = [0, 50].map((gap) =>
+      payment({ tx: `claim ${gap}`, at: 90_000 + gap, memo: text("claim 7") }),
+    );
     const few = await scan([...payouts(30), ...reference, ...pairs(5)]);
     assert.equal(few.report.noisy, false);
     const many = [...payouts(30), ...reference, ...pairs(14)];
@@ -235,14 +322,22 @@ describe("scan", { concurrency: 4 }, () => {
     const { stdout } = await scan(many, { json: false });
     const shown = (name) => stdout.includes(hashOf(name));
     assert.ok(shown("claim 0") && shown("claim 50"), "a LIKELY finding was left out");
-    assert.equal(Array.from({ length: 14 }, (_, i) => shown(`dust ${i} 0`)).filter(Boolean).length, 10);
+    assert.equal(
+      Array.from({ length: 14 }, (_, i) => shown(`dust ${i} 0`)).filter(Boolean).length,
+      10,
+    );
     assert.ok(shown("dust 13 0") && !shown("dust 0 0"), "the newest findings come first");
     assert.match(stdout, /\b4\b.*--json/s, "it does not say how many were left out");
   });
 
   test("a rate limit and a lost page are retried", { timeout: 60_000 }, async () => {
     const quick = [70_000, 70_040].map((at, i) => payment({ tx: `quick ${i}`, at }));
-    const fail = (n) => (n === 1 ? { status: 429, headers: { "retry-after": "1" } } : n === 2 ? { status: 503 } : undefined);
+    const fail = (n) =>
+      n === 1
+        ? { status: 429, headers: { "retry-after": "1" } }
+        : n === 2
+          ? { status: 503 }
+          : undefined;
     const { code, report } = await scan([...payouts(30), ...quick], { fail });
     assert.equal(code, 1);
     assert.equal(report.checked, 32);
@@ -258,25 +353,43 @@ describe("scan", { concurrency: 4 }, () => {
   test("a wrong or unknown address is refused", async () => {
     const wrong = await scan([], { address: "GABC" });
     assert.equal(wrong.code, 2);
-    assert.deepEqual(wrong.requests.filter((path) => path !== "/"), []);
+    assert.deepEqual(
+      wrong.requests.filter((path) => path !== "/"),
+      [],
+    );
     assert.equal((await scan([], { address: account("nobody") })).code, 2);
   });
 
   test("text for people names the evidence and hides control characters", async () => {
     const nasty = "\u001b[2Jpaid\u0007\u202e";
-    const twice = [0, 50].map((at, i) => payment({ tx: `nasty ${i}`, at: 80_000 + at, memo: text(nasty) }));
+    const twice = [0, 50].map((at, i) =>
+      payment({ tx: `nasty ${i}`, at: 80_000 + at, memo: text(nasty) }),
+    );
     const { code, stdout, stderr } = await scan([...payouts(30), ...twice], { json: false });
     assert.equal(code, 1);
     assert.match(stdout, /LIKELY/);
     assert.match(stdout, /paid/);
     for (const i of [0, 1]) assert.ok(stdout.includes(hashOf(`nasty ${i}`)));
-    assert.doesNotMatch(stdout + stderr, /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+    assert.doesNotMatch(
+      stdout + stderr,
+      /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/,
+    );
   });
 
   test("scan finds the double payment that algol test caused", LIVE, async () => {
-    const { trial } = await runTrial("drop-send", ["node", "acceptance/fixtures/horizon.mjs", "naive"]);
+    const { trial } = await runTrial("drop-send", [
+      "node",
+      "acceptance/fixtures/horizon.mjs",
+      "naive",
+    ]);
     assert.equal(trial.verdict, "DOUBLE_PAID");
-    const { code, stdout } = await algol(["scan", trial.payer, "--horizon", "https://horizon-testnet.stellar.org", "--json"]);
+    const { code, stdout } = await algol([
+      "scan",
+      trial.payer,
+      "--horizon",
+      "https://horizon-testnet.stellar.org",
+      "--json",
+    ]);
     assert.equal(code, 1);
     const [finding] = JSON.parse(stdout).findings;
     assert.equal(finding.level, "POSSIBLE");

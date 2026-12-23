@@ -1,7 +1,14 @@
 // Acceptance tests for task 002. Workers must not edit this folder.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { LIVE, PUBLIC, algol, assertLedgerAgrees, runTrial, startPublicNetwork } from "./helpers.mjs";
+import {
+  LIVE,
+  PUBLIC,
+  algol,
+  assertLedgerAgrees,
+  runTrial,
+  startPublicNetwork,
+} from "./helpers.mjs";
 
 const PAY = ["node", "acceptance/fixtures/horizon.mjs"];
 
@@ -41,21 +48,39 @@ describe("Horizon on Testnet", { concurrency: 4 }, () => {
       const { readFileSync } = require("node:fs");
       const body = (file) => readFileSync(file, "utf8").replace(/\\s/g, "");
       process.exit(body(process.env.NODE_EXTRA_CA_CERTS).includes(body("${own}")) ? 7 : 8);`;
-    const { trial } = await runTrial("none", ["node", "-e", check], { env: { NODE_EXTRA_CA_CERTS: own } });
+    const { trial } = await runTrial("none", ["node", "-e", check], {
+      env: { NODE_EXTRA_CA_CERTS: own },
+    });
     assert.equal(trial.runs[0].exitCode, 7);
   });
 });
 
-test("a Horizon server on the public network is refused before the command runs", { timeout: 60_000 }, async () => {
-  const fake = await startPublicNetwork(() => ({ network_passphrase: PUBLIC, history_latest_ledger: 1 }));
-  try {
-    const ran = ["node", "-e", "console.error('COMMAND RAN')"];
-    const result = await algol(["test", "--horizon", fake.url, "--fault", "none", "--json", "--", ...ran]);
-    assert.equal(result.code, 2);
-    assert.match(result.stderr, /mainnet|public network/i);
-    assert.doesNotMatch(result.stderr, /COMMAND RAN/);
-    assert.deepEqual([...new Set(fake.requests)], ["/"]);
-  } finally {
-    fake.close();
-  }
-});
+test(
+  "a Horizon server on the public network is refused before the command runs",
+  { timeout: 60_000 },
+  async () => {
+    const fake = await startPublicNetwork(() => ({
+      network_passphrase: PUBLIC,
+      history_latest_ledger: 1,
+    }));
+    try {
+      const ran = ["node", "-e", "console.error('COMMAND RAN')"];
+      const result = await algol([
+        "test",
+        "--horizon",
+        fake.url,
+        "--fault",
+        "none",
+        "--json",
+        "--",
+        ...ran,
+      ]);
+      assert.equal(result.code, 2);
+      assert.match(result.stderr, /mainnet|public network/i);
+      assert.doesNotMatch(result.stderr, /COMMAND RAN/);
+      assert.deepEqual([...new Set(fake.requests)], ["/"]);
+    } finally {
+      fake.close();
+    }
+  },
+);

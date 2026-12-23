@@ -17,19 +17,24 @@ async function pay() {
     if (!expired) return sendAndPoll(tx, 60);
 
     // Expiry rules out a future payment, not one missing from this server's history.
-    const covered = saved.rpcUrl === rpcUrl && result.oldestLedger <= saved.ledger && result.latestLedger >= saved.ledger;
+    const covered =
+      saved.rpcUrl === rpcUrl &&
+      result.oldestLedger <= saved.ledger &&
+      result.latestLedger >= saved.ledger;
     if (!covered) return false;
   }
 
   const tx = await build();
   const { latestLedger: ledger } = await server.getHealth();
   const hash = Buffer.from(tx.hash()).toString("hex");
-  writeFileSync(file, JSON.stringify({ rpcUrl, ledger, hash, envelope: tx.toXdr() }), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ rpcUrl, ledger, hash, envelope: tx.toXdr() }), {
+    mode: 0o600,
+  });
   return sendAndPoll(tx, 60);
 }
 
 try {
-  process.exitCode = await pay() ? 0 : 1;
+  process.exitCode = (await pay()) ? 0 : 1;
 } catch {
   console.error("Could not confirm the payment; retry with the saved transaction.");
   process.exitCode = 1;

@@ -24,7 +24,10 @@ export function algol(args, env = {}, cli = "dist/cli.js") {
 }
 
 export async function runTrial(fault, command, { env, options = [] } = {}) {
-  const result = await algol(["test", "--fault", fault, ...options, "--json", "--", ...command], env);
+  const result = await algol(
+    ["test", "--fault", fault, ...options, "--json", "--", ...command],
+    env,
+  );
   assert.doesNotMatch(result.stdout + result.stderr, SECRET, "a secret key was printed");
   let report;
   try {
@@ -46,7 +49,11 @@ export async function assertLedgerAgrees(trial) {
     assert.equal(asset, trial.asset ?? "XLM");
     assert.equal(amount, trial.amount);
   }
-  assert.deepEqual([...trial.txHashes].sort(), transfers.map((t) => t.hash).sort(), "Horizon disagrees with Algol");
+  assert.deepEqual(
+    [...trial.txHashes].sort(),
+    transfers.map((t) => t.hash).sort(),
+    "Horizon disagrees with Algol",
+  );
   assert.equal(trial.paid, transfers.length);
 }
 
@@ -64,7 +71,11 @@ export async function startPublicNetwork(answer) {
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { url: `http://127.0.0.1:${server.address().port}`, requests, close: () => server.close() };
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    close: () => server.close(),
+  };
 }
 
 /** Passes everything on to a Testnet server, but hangs up instead of answering when lose(name, count) says so. */
@@ -75,10 +86,20 @@ export async function startRelay(upstream, lose) {
     try {
       let body = "";
       for await (const chunk of request) body += chunk;
-      const headers = Object.fromEntries(["accept", "content-type"].filter((key) => request.headers[key]).map((key) => [key, request.headers[key]]));
-      const reply = await fetch(new URL(`.${request.url}`, upstream), { method: request.method, headers, body: body || undefined });
+      const headers = Object.fromEntries(
+        ["accept", "content-type"]
+          .filter((key) => request.headers[key])
+          .map((key) => [key, request.headers[key]]),
+      );
+      const reply = await fetch(new URL(`.${request.url}`, upstream), {
+        method: request.method,
+        headers,
+        body: body || undefined,
+      });
       const answer = await reply.text();
-      const name = body.startsWith("{") ? JSON.parse(body).method : `${request.method} ${request.url}`;
+      const name = body.startsWith("{")
+        ? JSON.parse(body).method
+        : `${request.method} ${request.url}`;
       seen[name] = (seen[name] ?? 0) + 1;
       if (lose(name, seen[name])) {
         lost[name] = (lost[name] ?? 0) + 1;

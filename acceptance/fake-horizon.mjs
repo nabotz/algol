@@ -4,12 +4,25 @@ import { createServer } from "node:http";
 import { Account, Keypair, MuxedAccount } from "@stellar/stellar-sdk";
 
 const START = Date.parse("2026-12-01T00:00:00Z");
-export const account = (name) => Keypair.fromRawEd25519Seed(createHash("sha256").update(name).digest()).publicKey();
-export const muxed = (name, id) => new MuxedAccount(new Account(account(name), "0"), String(id)).accountId();
+export const account = (name) =>
+  Keypair.fromRawEd25519Seed(createHash("sha256").update(name).digest()).publicKey();
+export const muxed = (name, id) =>
+  new MuxedAccount(new Account(account(name), "0"), String(id)).accountId();
 export const hashOf = (name) => createHash("sha256").update(`tx ${name}`).digest("hex");
 
 /** One payment. `at` is in seconds after the start. Payments with the same `tx` share a transaction. */
-export function payment({ tx, at, from = account("payer"), to = "alice", amount = "10.0000000", memo, asset, ok = true, type = "payment", muxed: address }) {
+export function payment({
+  tx,
+  at,
+  from = account("payer"),
+  to = "alice",
+  amount = "10.0000000",
+  memo,
+  asset,
+  ok = true,
+  type = "payment",
+  muxed: address,
+}) {
   const time = new Date(START + at * 1000).toISOString().replace(".000Z", "Z");
   const [code, issuer] = asset ?? [];
   return {
@@ -43,7 +56,10 @@ export async function startHorizon(address, payments, { fail } = {}) {
       memo_type: memo ? memo[0] : "none",
       ...(memo && { memo: memo[1] }),
     };
-    return { record: { id, paging_token: id, source_account: record.from, ...record }, transaction };
+    return {
+      record: { id, paging_token: id, source_account: record.from, ...record },
+      transaction,
+    };
   });
 
   const server = createServer((request, response) => {
@@ -54,14 +70,22 @@ export async function startHorizon(address, payments, { fail } = {}) {
       response.end(JSON.stringify(body));
     };
     const refusal = url.pathname !== "/" && fail?.(requests.filter((path) => path !== "/").length);
-    if (refusal) return send(refusal.status, { status: refusal.status, title: "Refused" }, refusal.headers);
+    if (refusal)
+      return send(refusal.status, { status: refusal.status, title: "Refused" }, refusal.headers);
     if (url.pathname === "/") {
-      return send(200, { network_passphrase: "Public Global Stellar Network ; September 2015", history_latest_ledger: 1 });
+      return send(200, {
+        network_passphrase: "Public Global Stellar Network ; September 2015",
+        history_latest_ledger: 1,
+      });
     }
-    const single = records.find(({ transaction }) => url.pathname === `/transactions/${transaction.hash}`);
+    const single = records.find(
+      ({ transaction }) => url.pathname === `/transactions/${transaction.hash}`,
+    );
     if (single) return send(200, single.transaction);
-    if (url.pathname === `/accounts/${address}`) return send(200, { id: address, account_id: address });
-    if (url.pathname !== `/accounts/${address}/payments`) return send(404, { status: 404, title: "Resource Missing" });
+    if (url.pathname === `/accounts/${address}`)
+      return send(200, { id: address, account_id: address });
+    if (url.pathname !== `/accounts/${address}/payments`)
+      return send(404, { status: 404, title: "Resource Missing" });
 
     const query = url.searchParams;
     const descending = query.get("order") === "desc";
@@ -72,11 +96,20 @@ export async function startHorizon(address, payments, { fail } = {}) {
     const page = ordered
       .filter(({ record }) => !cursor || (descending ? +record.id < +cursor : +record.id > +cursor))
       .slice(0, limit)
-      .map(({ record, transaction }) => (query.get("join") === "transactions" ? { ...record, transaction } : record));
+      .map(({ record, transaction }) =>
+        query.get("join") === "transactions" ? { ...record, transaction } : record,
+      );
     const next = new URL(url);
     if (page.length) next.searchParams.set("cursor", page.at(-1).paging_token);
-    return send(200, { _links: { self: { href: url.href }, next: { href: next.href } }, _embedded: { records: page } });
+    return send(200, {
+      _links: { self: { href: url.href }, next: { href: next.href } },
+      _embedded: { records: page },
+    });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { url: `http://127.0.0.1:${server.address().port}`, requests, close: () => server.close() };
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    close: () => server.close(),
+  };
 }

@@ -24,21 +24,35 @@ async function get(url: URL) {
       response = undefined;
     }
     if (attempt === 3 || (response && response.status !== 429 && response.status < 500)) {
-      throw new Error(`Could not read Horizon history (${response ? `HTTP ${response.status}` : "no readable reply"}).`);
+      throw new Error(
+        `Could not read Horizon history (${response ? `HTTP ${response.status}` : "no readable reply"}).`,
+      );
     }
     const retry = response?.headers.get("retry-after");
-    const delay = !retry ? 250 * 2 ** attempt : /^\d+$/.test(retry) ? Number(retry) * 1_000 : Date.parse(retry) - Date.now();
+    const delay = !retry
+      ? 250 * 2 ** attempt
+      : /^\d+$/.test(retry)
+        ? Number(retry) * 1_000
+        : Date.parse(retry) - Date.now();
     await sleep(Math.min(10_000, Math.max(0, delay)));
   }
 }
 
-type JoinedPayment = Horizon.HorizonApi.PaymentOperationResponse & { transaction: Horizon.HorizonApi.TransactionResponse };
+type JoinedPayment = Horizon.HorizonApi.PaymentOperationResponse & {
+  transaction: Horizon.HorizonApi.TransactionResponse;
+};
 
 function payout(op: JoinedPayment): Payment {
   const { memo_type, memo } = op.transaction;
   const native = op.asset_type === "native";
-  if (!op.to || !/^\d+\.\d{7}$/.test(op.amount) || !Number.isFinite(Date.parse(op.created_at))
-    || (!native && (!op.asset_code || !op.asset_issuer)) || !memo_type || (memo_type !== "none" && typeof memo !== "string")) {
+  if (
+    !op.to ||
+    !/^\d+\.\d{7}$/.test(op.amount) ||
+    !Number.isFinite(Date.parse(op.created_at)) ||
+    (!native && (!op.asset_code || !op.asset_issuer)) ||
+    !memo_type ||
+    (memo_type !== "none" && typeof memo !== "string")
+  ) {
     throw new Error("Horizon returned an incomplete payment.");
   }
   return {
@@ -54,7 +68,8 @@ function payout(op: JoinedPayment): Payment {
 async function history(horizon: URL, address: string, limit: number) {
   if (!horizon.pathname.endsWith("/")) horizon.pathname += "/";
   const { network_passphrase: network } = await get(horizon);
-  if (!network || typeof network !== "string") throw new Error("Horizon did not identify its network.");
+  if (!network || typeof network !== "string")
+    throw new Error("Horizon did not identify its network.");
   const account = new URL(`accounts/${address}`, horizon);
   const url = new URL(`${account}/payments?order=desc&join=transactions`);
   const payments: Payment[] = [];
@@ -72,7 +87,11 @@ async function history(horizon: URL, address: string, limit: number) {
         while (payments.at(-1)?.hash === oldestHash) payments.pop();
         return { network, payments: payments.reverse(), reachedEnd: false };
       }
-      if (!record.type || !record.transaction_hash || typeof record.transaction_successful !== "boolean") {
+      if (
+        !record.type ||
+        !record.transaction_hash ||
+        typeof record.transaction_successful !== "boolean"
+      ) {
         throw new Error("Horizon returned an incomplete operation.");
       }
       remaining--;
@@ -83,11 +102,13 @@ async function history(horizon: URL, address: string, limit: number) {
     }
     if (records.length < size) break;
     const cursor = records.at(-1)!.paging_token;
-    if (!cursor || cursor === url.searchParams.get("cursor")) throw new Error("Horizon did not advance the payment cursor.");
+    if (!cursor || cursor === url.searchParams.get("cursor"))
+      throw new Error("Horizon did not advance the payment cursor.");
     url.searchParams.set("cursor", cursor);
   }
   // An empty collection alone doesn't distinguish an unknown account from one with no payments.
-  if (remaining === limit && (await get(account)).account_id !== address) throw new Error("Unknown Horizon account.");
+  if (remaining === limit && (await get(account)).account_id !== address)
+    throw new Error("Unknown Horizon account.");
   return { network, payments: payments.reverse(), reachedEnd: true };
 }
 
@@ -118,7 +139,8 @@ function references(payments: Payment[]) {
     else if (transactions.size <= 3) {
       // Compare batches independent of order, retaining repeated operations.
       const batches = new Set<string>();
-      for (const batch of transactions.values()) batches.add(JSON.stringify(batch.map(paymentKey).sort()));
+      for (const batch of transactions.values())
+        batches.add(JSON.stringify(batch.map(paymentKey).sort()));
       if (batches.size === 1) result.add(memo);
     }
   }
@@ -166,23 +188,39 @@ function findRepeats(payments: Payment[]) {
     for (const run of clusters(matches, reference)) {
       if (!run.extraCount) continue;
       findings.push({
-        level: reference ? "LIKELY" : "POSSIBLE", recipient, asset, amount, memo,
-        extra: extra(amount, run.extraCount), gapSeconds: run.gapSeconds, payments: run.payments,
+        level: reference ? "LIKELY" : "POSSIBLE",
+        recipient,
+        asset,
+        amount,
+        memo,
+        extra: extra(amount, run.extraCount),
+        gapSeconds: run.gapSeconds,
+        payments: run.payments,
       });
     }
   }
-  return findings.sort((a, b) => a.level.localeCompare(b.level) || b.payments.at(-1)!.at.localeCompare(a.payments.at(-1)!.at));
+  return findings.sort(
+    (a, b) =>
+      a.level.localeCompare(b.level) || b.payments.at(-1)!.at.localeCompare(a.payments.at(-1)!.at),
+  );
 }
 
 // Escape terminal controls and directional overrides without losing their values in JSON.
 function print(line: string) {
-  console.log(line.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) =>
-    char.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join("")));
+  console.log(
+    line.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) =>
+      char
+        .split("")
+        .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+        .join(""),
+    ),
+  );
 }
 
 export async function scan(args: string[]) {
   const { values, positionals } = parseArgs({
-    args, allowPositionals: true,
+    args,
+    allowPositionals: true,
     options: {
       horizon: { type: "string", default: "https://horizon.stellar.org" },
       limit: { type: "string", default: "1000" },
@@ -191,10 +229,13 @@ export async function scan(args: string[]) {
   });
   const [address] = positionals;
   if (positionals.length !== 1 || !StrKey.isValidEd25519PublicKey(address)) {
-    throw new Error("Usage: algol scan ADDRESS [--horizon URL] [--limit N] [--json]. Use a Stellar account address.");
+    throw new Error(
+      "Usage: algol scan ADDRESS [--horizon URL] [--limit N] [--json]. Use a Stellar account address.",
+    );
   }
   const limit = Number(values.limit);
-  if (!/^\d+$/.test(values.limit) || !Number.isSafeInteger(limit) || limit < 1) throw new Error("--limit must be a positive integer.");
+  if (!/^\d+$/.test(values.limit) || !Number.isSafeInteger(limit) || limit < 1)
+    throw new Error("--limit must be a positive integer.");
   const { network, payments, reachedEnd } = await history(new URL(values.horizon), address, limit);
   const from = payments[0]?.at ?? null;
   const to = payments.at(-1)?.at ?? null;
@@ -203,14 +244,36 @@ export async function scan(args: string[]) {
   const likelyCount = findings.findLastIndex((f) => f.level === "LIKELY") + 1;
   const noisy = findings.length - likelyCount > 5;
   if (values.json) {
-    print(JSON.stringify({ version: 1, network, address, checked: payments.length, from, to, reachedEnd, noisy, findings }));
+    print(
+      JSON.stringify({
+        version: 1,
+        network,
+        address,
+        checked: payments.length,
+        from,
+        to,
+        reachedEnd,
+        noisy,
+        findings,
+      }),
+    );
   } else {
     print(`${address} on ${network}`);
-    print(`Checked ${payments.length} outgoing payment${payments.length === 1 ? "" : "s"}${from ? ` from ${from} to ${to}` : ""}.`);
-    print(reachedEnd ? "No older records available on this server; its history may be limited."
-      : "Older records left unread. The oldest transaction read was excluded in case it was cut short.");
-    print(`${findings.length} finding${findings.length === 1 ? "" : "s"}. A finding is a reason to look, not proof of a double payment.`);
-    if (noisy) print("Noisy account: repeats can be normal for bots sending dust, but they can also signal repeated payout errors.");
+    print(
+      `Checked ${payments.length} outgoing payment${payments.length === 1 ? "" : "s"}${from ? ` from ${from} to ${to}` : ""}.`,
+    );
+    print(
+      reachedEnd
+        ? "No older records available on this server; its history may be limited."
+        : "Older records left unread. The oldest transaction read was excluded in case it was cut short.",
+    );
+    print(
+      `${findings.length} finding${findings.length === 1 ? "" : "s"}. A finding is a reason to look, not proof of a double payment.`,
+    );
+    if (noisy)
+      print(
+        "Noisy account: repeats can be normal for bots sending dust, but they can also signal repeated payout errors.",
+      );
     const shown = Math.min(findings.length, likelyCount + 10);
     for (let i = 0; i < shown; i++) {
       const f = findings[i];
@@ -219,7 +282,10 @@ export async function scan(args: string[]) {
       for (const { hash, at } of f.payments) print(`  ${at}  ${hash}`);
     }
     const omitted = findings.length - shown;
-    if (omitted) print(`Omitted ${omitted} older POSSIBLE finding${omitted === 1 ? "" : "s"}. Use --json to see all findings.`);
+    if (omitted)
+      print(
+        `Omitted ${omitted} older POSSIBLE finding${omitted === 1 ? "" : "s"}. Use --json to see all findings.`,
+      );
   }
   return findings.length ? 1 : 0;
 }

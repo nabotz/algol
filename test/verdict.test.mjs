@@ -32,12 +32,24 @@ for (const fault of ["drop-before", "drop-send", "hide-status"]) {
 for (const [cause, evidence] of [
   ["missing sequence evidence", { problem: "Unexplained sequence change." }],
   ["no confirmed drop", { faultHits: 0 }],
-  ["timeout on retry", { runs: [{ exitCode: 1, timedOut: false }, { exitCode: null, timedOut: true }] }],
+  [
+    "timeout on retry",
+    {
+      runs: [
+        { exitCode: 1, timedOut: false },
+        { exitCode: null, timedOut: true },
+      ],
+    },
+  ],
   ["killed command", { runs: [{ exitCode: null, timedOut: false }] }],
 ]) {
   test(`${cause} takes precedence over a double payment`, () => {
     const result = judge({
-      fault: "drop-send", faultHits: 1, paid: 2, runs: [{ exitCode: 0, timedOut: false }], ...evidence,
+      fault: "drop-send",
+      faultHits: 1,
+      paid: 2,
+      runs: [{ exitCode: 0, timedOut: false }],
+      ...evidence,
     });
     assert.equal(result.verdict, "UNKNOWN");
     assert.equal(trialExitCode("drop-send", result.verdict), 2);
