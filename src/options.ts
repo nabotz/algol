@@ -31,13 +31,13 @@ export function testCommand(args: string[]) {
 }
 
 function reportFile(flags: string[]) {
-  let file: string | undefined;
-  for (let i = 0; i < flags.length; i++) {
-    const flag = flags[i];
-    if (flag === "--report") file = flags[++i];
-    else if (flag.startsWith("--report=")) file = flag.slice("--report=".length);
-  }
-  return file?.startsWith("-") ? undefined : file;
+  const { values } = parseArgs({
+    args: flags,
+    options: { report: { type: "string" } },
+    strict: false,
+  });
+  const file = values.report;
+  return typeof file === "string" && !file.startsWith("-") ? file : undefined;
 }
 
 function isFault(name: string): name is Fault {
