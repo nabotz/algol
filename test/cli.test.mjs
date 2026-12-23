@@ -48,30 +48,35 @@ test("a forgotten separator points to -- before the command, even with a final -
 for (const name of ["RPC", "Horizon"]) {
   test(`an unreachable ${name} names the option but keeps the address private`, async (t) => {
     const server = createServer((req, res) => {
+      if (req.url.startsWith("/website")) return res.end("<html>private-route</html>");
+      if (req.url.startsWith("/wrong-json")) return res.end('{"result":{}}');
+      if (req.url.startsWith("/denied")) return res.writeHead(403).end();
       if (req.url !== "/") return req.socket.destroy();
       res.end(JSON.stringify({ result: { passphrase: "Test SDF Network ; September 2015" } }));
     }).listen(0, "127.0.0.1");
     t.after(() => server.close());
     await once(server, "listening");
     const url = `http://127.0.0.1:${server.address().port}`;
-    const privateUrl = `${url}/private-route`;
-    const rpc = name === "RPC" ? privateUrl : url;
-    const { code, stdout, stderr } = await algol([
-      "test",
-      "--rpc",
-      rpc,
-      "--horizon",
-      privateUrl,
-      "--json",
-      "--",
-      "node",
-      "-e",
-      "0",
-    ]);
-    assert.equal(code, 2);
-    const message = new RegExp(`could not reach the ${name} server.*--${name}`, "i");
-    assert.match(stderr, message);
-    assert.match(JSON.parse(stdout).error, message);
-    assert.doesNotMatch(stdout + stderr, /127\.0\.0\.1|private-route|fetch failed/);
+    const message = `Could not reach a Stellar ${name} server. Check --${name.toLowerCase()}.`;
+    for (const path of ["unreachable", "website", "wrong-json", "denied"]) {
+      const address = `${url}/${path}/private-route`;
+      const rpc = name === "RPC" ? address : url;
+      const { code, stdout, stderr } = await algol([
+        "test",
+        "--rpc",
+        rpc,
+        "--horizon",
+        address,
+        "--json",
+        "--",
+        "node",
+        "-e",
+        "0",
+      ]);
+      assert.equal(code, 2, path);
+      assert.equal(stderr, `${message}\n`, path);
+      assert.equal(JSON.parse(stdout).error, message, path);
+      assert.doesNotMatch(stdout, /127\.0\.0\.1|private-route/);
+    }
   });
 }

@@ -3,6 +3,7 @@ import { Networks, rpc } from "@stellar/stellar-sdk";
 import { proxyCertificate } from "./certificate.js";
 import { AlgolError, redact, shareableReason } from "./errors.js";
 import { horizonNetwork } from "./horizon.js";
+import { field } from "./json.js";
 import { optionError, options, testCommand, type TestOptions } from "./options.js";
 import { prepareReport, type SaveReport } from "./report.js";
 import { watchTest } from "./stop.js";
@@ -64,19 +65,23 @@ export async function runTest(args: string[], print: Output) {
 
 async function runTrials(opts: TestOptions, progress: Progress, print: Output["trial"]) {
   progress.step = "Checking the RPC network";
-  const server = new rpc.Server(opts.rpc, { allowHttp: true, timeout: 15_000 });
-  server.httpClient.defaults.maxRedirects = 0;
-  const network = await server.getNetwork().catch((error: unknown) => {
-    if (!(error instanceof Error) || "response" in error) throw error;
-    throw new AlgolError("Could not reach the RPC server. Check --rpc.");
-  });
-  progress.network = network.passphrase;
+  const rpcCheck = await checkRpc(opts.rpc).catch(() => undefined);
+  if (!rpcCheck) throw new AlgolError("Could not reach a Stellar RPC server. Check --rpc.");
+  progress.network = rpcCheck.network;
   requireTestnet(progress.network);
   progress.step = "Checking the Horizon network";
-  const horizon = await testnetHorizon(opts.horizon);
+  const horizonCheck = await checkHorizon(opts.horizon).catch(() => undefined);
+  if (!horizonCheck)
+    throw new AlgolError("Could not reach a Stellar Horizon server. Check --horizon.");
+  requireTestnet(horizonCheck.network);
 
   progress.step = "Preparing the local proxy";
-  const config = { rpc: server, horizon, assetCode: opts.asset, ...(await proxyCertificate()) };
+  const config = {
+    rpc: rpcCheck.server,
+    horizon: horizonCheck.horizon,
+    assetCode: opts.asset,
+    ...(await proxyCertificate()),
+  };
   mkdirSync(".algol", { recursive: true });
   let code = 0;
   for (const fault of opts.selected) {
@@ -95,17 +100,21 @@ function requireTestnet(passphrase: unknown) {
     throw new AlgolError("Refusing the public network or any network other than Stellar Testnet.");
 }
 
-async function testnetHorizon(address: string) {
+async function checkRpc(address: string) {
+  const server = new rpc.Server(address, { allowHttp: true, timeout: 15_000 });
+  server.httpClient.defaults.maxRedirects = 0;
+  const network = field(await server.getNetwork(), "passphrase");
+  if (typeof network !== "string" || !network) return undefined;
+  return { server, network };
+}
+
+async function checkHorizon(address: string) {
   const horizon = new URL(address);
   if (!horizon.pathname.endsWith("/")) horizon.pathname += "/";
   const root = await fetch(horizon, {
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
-  }).catch(() => {
-    throw new AlgolError("Could not reach the Horizon server. Check --horizon.");
   });
-  if (!root.ok) throw new AlgolError(`Could not verify the Horizon network (HTTP ${root.status}).`);
-  const body: unknown = await root.json();
-  requireTestnet(horizonNetwork(body));
-  return horizon;
+  if (!root.ok) return undefined;
+  return { horizon, network: horizonNetwork(await root.json()) };
 }
