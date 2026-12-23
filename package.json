@@ -1,10 +1,23 @@
 {
   "name": "algol",
   "version": "0.1.0",
+  "description": "Tests what Stellar payout code does when a reply gets lost or the app crashes",
+  "keywords": [
+    "stellar",
+    "payments",
+    "testing",
+    "fault-injection",
+    "idempotency"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nabotz/algol.git"
+  },
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   },
   "bin": {
     "algol": "dist/cli.js"
@@ -15,7 +28,12 @@
   "scripts": {
     "prepare": "npm run build",
     "build": "tsc",
-    "test": "node --test test/*.test.mjs"
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "check": "npm run lint && prettier --check .",
+    "pretest": "npm run build",
+    "test": "node --test test/*.test.mjs",
+    "test:testnet": "node --test --test-concurrency=1 acceptance/*.test.mjs"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^17.5.0",
@@ -23,8 +41,16 @@
     "selfsigned": "^5.5.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.20.8",
-    "typescript": "~5.9.3"
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.77.0"
+  },
+  "overrides": {
+    "axios": "1.22.0"
   }
 }

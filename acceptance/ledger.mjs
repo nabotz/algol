@@ -7,7 +7,8 @@ async function read(path, deadline) {
   for (;;) {
     const response = await fetch(HORIZON + path).catch(() => undefined);
     if (response?.ok) return response.json();
-    if (Date.now() > deadline) throw new Error(`Horizon did not answer ${path}: ${response?.status ?? "no reply"}`);
+    if (Date.now() > deadline)
+      throw new Error(`Horizon did not answer ${path}: ${response?.status ?? "no reply"}`);
     await sleep(2000);
   }
 }
@@ -22,6 +23,13 @@ export async function transfersOnLedger({ payer, recipient, finalLedger }) {
   }
   const page = await read(`/accounts/${recipient}/payments?limit=200&order=asc`, deadline);
   return page._embedded.records
-    .filter((r) => r.type === "payment" && r.from === payer && r.to === recipient && r.transaction_successful)
-    .map((r) => ({ hash: r.transaction_hash, asset: r.asset_type === "native" ? "XLM" : `${r.asset_code}:${r.asset_issuer}`, amount: r.amount }));
+    .filter(
+      (r) =>
+        r.type === "payment" && r.from === payer && r.to === recipient && r.transaction_successful,
+    )
+    .map((r) => ({
+      hash: r.transaction_hash,
+      asset: r.asset_type === "native" ? "XLM" : `${r.asset_code}:${r.asset_issuer}`,
+      amount: r.amount,
+    }));
 }

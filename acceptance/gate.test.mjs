@@ -1,7 +1,14 @@
 // Acceptance tests for task 001. Workers must not edit this folder.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { LIVE, PUBLIC, algol, assertLedgerAgrees, runTrial, startPublicNetwork } from "./helpers.mjs";
+import {
+  LIVE,
+  PUBLIC,
+  algol,
+  assertLedgerAgrees,
+  runTrial,
+  startPublicNetwork,
+} from "./helpers.mjs";
 
 const PAY = ["node", "acceptance/fixtures/pay.mjs"];
 
@@ -35,7 +42,8 @@ describe("gate 001 on Testnet", { concurrency: 4 }, () => {
       assert.equal(trial.verdict, verdict, trial.reason);
       assert.equal(trial.paid, paid);
       assert.equal(code, exitCode);
-      if (fault === "none") assert.equal(trial.runs.length, 1, "a successful app must not be run again");
+      if (fault === "none")
+        assert.equal(trial.runs.length, 1, "a successful app must not be run again");
       else assert.ok(trial.faultHits >= 1, "the fault never took effect");
       if (verdict === "DOUBLE_PAID") {
         assert.equal(trial.runs.length, 2);
@@ -77,7 +85,9 @@ describe("gate 001 on Testnet", { concurrency: 4 }, () => {
   });
 
   test("a leftover background process cannot hang Algol", { timeout: 90_000 }, async () => {
-    const { code, trial } = await runTrial("none", [...PAY, "leftover"], { options: ["--timeout", "5"] });
+    const { code, trial } = await runTrial("none", [...PAY, "leftover"], {
+      options: ["--timeout", "5"],
+    });
     assert.equal(trial.verdict, "UNKNOWN");
     assert.deepEqual(trial.runs, [{ exitCode: null, timedOut: true }]);
     assert.equal(code, 2);
@@ -105,20 +115,24 @@ describe("gate 001 on Testnet", { concurrency: 4 }, () => {
   });
 });
 
-test("the public network is refused before anything else happens", { timeout: 30_000 }, async () => {
-  const fake = await startPublicNetwork(({ id }) => ({
-    jsonrpc: "2.0",
-    id,
-    result: { passphrase: PUBLIC, protocolVersion: 30 },
-  }));
-  try {
-    const ran = ["node", "-e", "console.error('COMMAND RAN')"];
-    const result = await algol(["test", "--rpc", fake.url, "--json", "--", ...ran]);
-    assert.equal(result.code, 2);
-    assert.match(result.stderr, /mainnet|public network/i);
-    assert.doesNotMatch(result.stderr, /COMMAND RAN/);
-    assert.deepEqual([...new Set(fake.requests)], ["getNetwork"]);
-  } finally {
-    fake.close();
-  }
-});
+test(
+  "the public network is refused before anything else happens",
+  { timeout: 30_000 },
+  async () => {
+    const fake = await startPublicNetwork(({ id }) => ({
+      jsonrpc: "2.0",
+      id,
+      result: { passphrase: PUBLIC, protocolVersion: 30 },
+    }));
+    try {
+      const ran = ["node", "-e", "console.error('COMMAND RAN')"];
+      const result = await algol(["test", "--rpc", fake.url, "--json", "--", ...ran]);
+      assert.equal(result.code, 2);
+      assert.match(result.stderr, /mainnet|public network/i);
+      assert.doesNotMatch(result.stderr, /COMMAND RAN/);
+      assert.deepEqual([...new Set(fake.requests)], ["getNetwork"]);
+    } finally {
+      fake.close();
+    }
+  },
+);

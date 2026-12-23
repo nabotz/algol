@@ -15,7 +15,9 @@ function stopTree(child: ChildProcess) {
   if (process.platform === "win32") {
     if (child.exitCode !== null || child.signalCode !== null) return false;
     spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore", windowsHide: true, timeout: 5_000,
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 5_000,
     });
     // A wrapper can exit as its children die, leaving taskkill with a nonzero status.
     // The command's exit, not taskkill's, tells us whether it stopped.
@@ -24,14 +26,17 @@ function stopTree(child: ChildProcess) {
   try {
     return process.kill(-pid, "SIGKILL");
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code !== "ESRCH" && code !== "EPERM") throw error;
+    if (!(error instanceof Error && "code" in error)) throw error;
+    if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
     return false;
   }
 }
 
 export async function run(
-  [command, ...args]: string[], env: NodeJS.ProcessEnv, timeout: number, start?: TrialControl["startRun"],
+  [command, ...args]: string[],
+  env: NodeJS.ProcessEnv,
+  timeout: number,
+  start?: TrialControl["startRun"],
 ): Promise<Run> {
   let child;
   try {
@@ -47,15 +52,17 @@ export async function run(
   }
   // Redact whole lines, even when a key spans two output chunks.
   for (const input of [child.stdout, child.stderr]) {
-    createInterface({ input }).on("line", (line) => console.error(redact(line)));
+    createInterface({ input }).on("line", (line) => {
+      console.error(redact(line));
+    });
   }
   const deadline = AbortSignal.timeout(timeout);
-  let stopping = false;
+  const state = { stopping: false };
   start?.(() => {
     // The command may already have exited while its output is still open.
     if (child.exitCode !== null || child.signalCode !== null || deadline.aborted) return false;
-    stopping = stopTree(child);
-    return stopping;
+    state.stopping = stopTree(child);
+    return state.stopping;
   });
 
   const detach = () => {
@@ -68,15 +75,21 @@ export async function run(
   try {
     // Subscribe to both up front: close can follow exit in the same tick.
     const closed = once(child, "close", { signal: deadline });
-    const [code, signal] = await Promise.race([once(child, "exit", { signal: deadline }), closed]);
-    if (stopping) {
+    const outcome: unknown[] = await Promise.race([
+      once(child, "exit", { signal: deadline }),
+      closed,
+    ]);
+    const [code, signal] = outcome;
+    if (state.stopping) {
       detach();
       // Windows and wrappers can report a nonzero exit instead of a signal.
-      return code === 0 ? { exitCode: 0, timedOut: false } : { exitCode: null, timedOut: false, killed: true };
+      return code === 0
+        ? { exitCode: 0, timedOut: false }
+        : { exitCode: null, timedOut: false, killed: true };
     }
     if (signal) stopTree(child);
     await closed;
-    return { exitCode: signal ? null : code, timedOut: false };
+    return { exitCode: signal || typeof code !== "number" ? null : code, timedOut: false };
   } catch {
     if (!deadline.aborted) return { exitCode: null, timedOut: false };
     stopTree(child);
@@ -85,7 +98,12 @@ export async function run(
   }
 }
 
-export async function runApp(proxy: TrialControl, command: string[], env: NodeJS.ProcessEnv, timeout: number) {
+export async function runApp(
+  proxy: TrialControl,
+  command: string[],
+  env: NodeJS.ProcessEnv,
+  timeout: number,
+) {
   async function attempt() {
     const result = await run(command, env, timeout, proxy.startRun);
     proxy.endRun(result);
@@ -94,7 +112,8 @@ export async function runApp(proxy: TrialControl, command: string[], env: NodeJS
   try {
     const first = await attempt();
     await proxy.disarm();
-    if (first.killed || (first.exitCode !== null && first.exitCode !== 0)) return [first, await attempt()];
+    if (first.killed || (first.exitCode !== null && first.exitCode !== 0))
+      return [first, await attempt()];
     return [first];
   } finally {
     await proxy.close();
