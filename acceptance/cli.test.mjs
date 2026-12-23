@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
@@ -20,11 +21,12 @@ const folder = mkdtempSync(join(tmpdir(), "algol-cli-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 const TESTNET = "Test SDF Network ; September 2015";
 const FAULTS = ["none", "drop-before", "drop-send", "hide-status", "crash"];
+const COMMANDS = ["algol test [OPTIONS] -- COMMAND", "algol scan ADDRESS", "--version", "Stellar"];
 
 describe("help", { concurrency: 4 }, () => {
   for (const [args, words] of [
-    [["--help"], ["algol test", "algol scan"]],
-    [["-h"], ["algol test", "algol scan"]],
+    [["--help"], COMMANDS],
+    [["-h"], COMMANDS],
     [
       ["test", "--help"],
       ["--fault", ...FAULTS, "--asset", "XLM", "--timeout", "120", "--report", "--json", "-- "],
@@ -55,6 +57,7 @@ describe("help", { concurrency: 4 }, () => {
     [["tset", "--", "node", "pay.mjs"], /tset[\s\S]*--help/],
     [["test"], /--help/],
     [["test", "--"], /--help/],
+    [["test", "node", "pay.mjs"], /(?<![\w-])--(?![\w-])[\s\S]*--help/],
     [["test", "--falt", "none", "--", "node", "pay.mjs"], /--falt[\s\S]*--help/],
     [["scan"], /--help/],
     [["scan", "--limt", "5"], /--limt[\s\S]*--help/],
@@ -63,7 +66,7 @@ describe("help", { concurrency: 4 }, () => {
       const { code, stdout, stderr } = await algol(args);
       assert.deepEqual([code, stdout], [2, ""]);
       assert.match(stderr, hint);
-      assert.doesNotMatch(stderr, /place it at the end of the command|\n\s+at /);
+      assert.doesNotMatch(stderr, /positional|place it at the end of the command|\n\s+at /);
     });
   }
 
@@ -108,14 +111,42 @@ describe("help", { concurrency: 4 }, () => {
   });
 });
 
+describe("a server that cannot be reached is named", { concurrency: 3 }, () => {
+  const testnet = () => ({ jsonrpc: "2.0", id: 1, result: { passphrase: TESTNET } });
+  for (const [server, problem] of [
+    ["RPC", "refuses"],
+    ["RPC", "never answers"],
+    ["Horizon", "refuses"],
+  ]) {
+    test(`${server} ${problem}`, { timeout: 60_000 }, async () => {
+      const silent = createServer(() => {});
+      await new Promise((ready) => silent.listen(0, "127.0.0.1", ready));
+      const url = `http://127.0.0.1:${silent.address().port}`;
+      if (problem === "refuses") await new Promise((closed) => silent.close(closed));
+      const rpc = await startPublicNetwork(testnet);
+      try {
+        const servers = server === "RPC" ? ["--rpc", url] : ["--rpc", rpc.url, "--horizon", url];
+        const { code, stderr } = await algol(["test", ...servers, "--", "node", "-e", "0"]);
+        assert.equal(code, 2);
+        assert.match(stderr, new RegExp(`could not reach .*${server}`, "i"));
+        assert.doesNotMatch(stderr, /undefined|\n\s+at /);
+      } finally {
+        rpc.close();
+        silent.close();
+        silent.closeAllConnections();
+      }
+    });
+  }
+});
+
 // Node cannot send Ctrl+C to another process on Windows, so raise the signal inside Algol there.
 const RAISE = `data:text/javascript,${encodeURIComponent(`
   import { existsSync, readFileSync } from "node:fs";
   const timer = setInterval(() => {
     if (!existsSync(process.env.RAISE_FILE)) return;
     clearInterval(timer);
-    const name = readFileSync(process.env.RAISE_FILE, "utf8");
-    if (!process.emit(name, name)) process.exit(99);
+    for (const name of readFileSync(process.env.RAISE_FILE, "utf8").split(" "))
+      if (!process.emit(name, name)) process.exit(99);
   }, 50);
   timer.unref();
 `)}`;
@@ -171,14 +202,19 @@ function start(name, options, command) {
   return {
     ...files,
     output,
-    async stop(signal, expected) {
+    stdout: child.stdout,
+    async stop(signal, expected, times = 1) {
       const began = Date.now();
-      if (process.platform === "win32") writeFileSync(files.RAISE_FILE, signal);
-      else child.kill(signal);
+      if (process.platform === "win32") {
+        writeFileSync(files.RAISE_FILE, Array(times).fill(signal).join(" "));
+      } else {
+        for (let i = 0; i < times; i++, await sleep(4)) child.kill(signal);
+      }
       assert.deepEqual(await closed, { code: expected, by: null }, output.stderr);
       assert.ok(Date.now() - began < 5_000, "it took too long to stop");
       assert.deepEqual(readdirSync(join(cwd, ".algol")), ["keep.txt"]);
       assert.match(output.stderr, /stopped|interrupted/i);
+      assert.doesNotMatch(output.stderr, /\n\s+at /, "a stack trace");
       assert.match(readFileSync(join(cwd, "report.html"), "utf8"), /stopped|interrupted/i);
       return began;
     },
@@ -205,6 +241,23 @@ describe("stopping Algol", { concurrency: 4 }, () => {
       assert.equal(algol.output.stdout, "");
     });
   }
+
+  // Wrappers such as cross-env pass Ctrl+C on to a command that got it from the terminal too.
+  test("the same signal twice in a row does not cut the clean-up short", LIVE, async () => {
+    const algol = start("twice", ["--fault", "none"], [process.execPath, "-e", APP]);
+    assert.ok(await until(() => existsSync(algol.PID_FILE), 90), algol.output.stderr);
+    await sleep(300);
+    await algol.stop("SIGINT", 130, 2);
+  });
+
+  // As in `algol test --json | tee log`: Ctrl+C ends tee first.
+  test("a reader that is gone does not turn a stop into a crash", LIVE, async () => {
+    const algol = start("reader", ["--fault", "none", "--json"], [process.execPath, "-e", APP]);
+    assert.ok(await until(() => existsSync(algol.PID_FILE), 90), algol.output.stderr);
+    algol.stdout.destroy();
+    await sleep(300);
+    await algol.stop("SIGINT", 130);
+  });
 
   test(
     "a stop during setup never starts the app, and --json still prints one object",
