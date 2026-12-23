@@ -236,26 +236,23 @@ test("the CI example works in somebody else's project", LIVE, () => {
 });
 
 test("CI runs on three systems with read-only rights", () => {
-  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
-  for (const word of [
-    "ubuntu",
-    "windows",
-    "macos",
-    "timeout-minutes",
-    "contents: read",
-    "workflow_dispatch",
-  ]) {
-    assert.ok(workflow.includes(word), `${word} is missing`);
+  const systems = { "ci.yml": ["ubuntu", "windows"], "macos.yml": ["macos"] };
+  for (const [file, names] of Object.entries(systems)) {
+    const workflow = readFileSync(join(".github/workflows", file), "utf8");
+    for (const word of [...names, "timeout-minutes", "contents: read", "workflow_dispatch"]) {
+      assert.ok(workflow.includes(word), `${word} is missing in ${file}`);
+    }
+    assert.doesNotMatch(workflow, /pull_request_target|secrets\./);
+    assert.match(
+      workflow,
+      /push:\s+branches: \[main\]/,
+      "a push to a pull request would run everything twice",
+    );
+    assert.doesNotMatch(workflow, /^\s+needs:/m, "a missing machine would skip other jobs");
+    assert.equal(
+      workflow.includes("macos"),
+      file === "macos.yml",
+      "a missing macOS machine would mark CI as failed",
+    );
   }
-  assert.doesNotMatch(workflow, /pull_request_target|secrets\./);
-  assert.match(
-    workflow,
-    /push:\s+branches: \[main\]/,
-    "a push to a pull request would run everything twice",
-  );
-  assert.doesNotMatch(
-    workflow,
-    /^\s+needs:/m,
-    "a missing macOS machine would skip the Testnet job",
-  );
 });
