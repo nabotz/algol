@@ -2,13 +2,15 @@ import { parseArgs, type ParseArgsOptionDescriptor } from "node:util";
 import { AlgolError, redact } from "./errors.js";
 import { faults, type Fault } from "./verdict.js";
 
-export const generalHelp = `algol test --help    Test a payout on Stellar Testnet, including retries after a fault.
-algol scan --help    Look for repeated payments from a Stellar address.`;
-
 const usage = {
   test: "Usage: algol test [OPTIONS] -- COMMAND [ARGS...]",
   scan: "Usage: algol scan ADDRESS [OPTIONS]",
 };
+
+export const generalHelp = `Algol tests Stellar payouts on Testnet and looks for repeated payments.
+${usage.test}
+${usage.scan}
+Run algol test --help or algol scan --help for options, or algol --version for the version.`;
 
 type Flags = Record<string, ParseArgsOptionDescriptor & { value?: string; description: string }>;
 const common = {
@@ -128,7 +130,12 @@ function isFault(name: string): name is Fault {
 type Input = { flags: string[]; command: string[] };
 
 export function options({ flags, command }: Input): TestOptions {
-  const { values } = parseArgs({ args: flags, options: testFlags });
+  const { values, positionals } = parseArgs({
+    args: flags,
+    options: testFlags,
+    allowPositionals: true,
+  });
+  if (positionals.length) throw new AlgolError(`Put -- before the command. ${usage.test}`);
   if (!command[0]) throw new AlgolError(`Missing command after --. ${usage.test}`);
   if (!/^[A-Za-z0-9]{1,12}$/.test(values.asset)) {
     throw new AlgolError("--asset must be 1 to 12 letters or digits.");
