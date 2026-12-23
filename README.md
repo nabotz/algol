@@ -1,5 +1,7 @@
 # Algol
 
+[![CI](https://github.com/nabotz/algol/actions/workflows/ci.yml/badge.svg)](https://github.com/nabotz/algol/actions/workflows/ci.yml)
+
 **It looked like one payment. The ledger saw two.**
 
 Algol tests what your Stellar payout code does when a reply gets lost or the app crashes. It runs your command on Testnet, retries it after a failure or a simulated crash, and checks how many times the recipient was paid.
@@ -257,15 +259,19 @@ Compare the recipients and amounts on Stellar Expert.
 
 ## Development
 
-After `npm ci`, rebuild, run unit tests, then run acceptance tests. The last command needs Testnet and the npm registry.
+After `npm ci`, check lint and formatting, build and run the [offline tests](test/), then run the [acceptance tests](acceptance/). Only the last command needs Testnet and the npm registry.
 
 ```sh
-npm run build
+npm run check
 npm test
-node --test --test-concurrency=1 acceptance/*.test.mjs
+npm run test:testnet
 ```
 
-[src](src/) contains the CLI, proxy, ledger checks, reports and scanner. [test](test/) holds unit tests. [acceptance](acceptance/) exercises the CLI and [examples](examples/).
+Start at [`src/cli.ts`](src/cli.ts) for command selection and exit codes.
+
+- **Test a payout.** [`test.ts`](src/test.ts) checks the network and runs the selected trials. Follow one trial through [`trial.ts`](src/trial.ts), from funding to the ledger checks in [`ledger.ts`](src/ledger.ts) and the decision in [`verdict.ts`](src/verdict.ts).
+- **Understand a fault.** Read [`faults.ts`](src/faults.ts) beside the [fault table](docs/PLAN.md#faults). [`proxy.ts`](src/proxy.ts) forwards the requests, [`events.ts`](src/events.ts) records what happened, and [`report.ts`](src/report.ts) turns the timeline into HTML.
+- **Scan an address.** [`scan.ts`](src/scan.ts) prints the results. [`history.ts`](src/history.ts) reads Horizon pages and [`repeats.ts`](src/repeats.ts) finds matching payouts.
 
 ## Related work
 
