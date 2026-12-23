@@ -17,7 +17,7 @@ Two rough edges that people meet in their first minutes with Algol.
 
 ## A server that cannot be reached
 
-When the first check of the RPC or Horizon server gets no answer, say which of the two it was and which option sets it, in one line: `Could not reach the RPC server. …`. Until now that was `fetch failed`. Leave the address out, it can hold an API key.
+When the first check finds no RPC or no Horizon server at the address, say which of the two it was and which option sets it, in one line: `Could not reach a Stellar RPC server. Check --rpc.` It does not matter whether nothing answers or something else does, such as a website. Until now that was `fetch failed`, `Cannot read properties of undefined` or `Unexpected token '<'`. Leave the address out, it can hold an API key. A server that names another network is still refused as before.
 
 ## Stopping
 

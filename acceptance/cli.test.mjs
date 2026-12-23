@@ -116,24 +116,28 @@ describe("a server that cannot be reached is named", { concurrency: 3 }, () => {
   for (const [server, problem] of [
     ["RPC", "refuses"],
     ["RPC", "never answers"],
+    ["RPC", "is a website"],
     ["Horizon", "refuses"],
+    ["Horizon", "is a website"],
   ]) {
     test(`${server} ${problem}`, { timeout: 60_000 }, async () => {
-      const silent = createServer(() => {});
-      await new Promise((ready) => silent.listen(0, "127.0.0.1", ready));
-      const url = `http://127.0.0.1:${silent.address().port}`;
-      if (problem === "refuses") await new Promise((closed) => silent.close(closed));
+      const target = createServer((_, response) => {
+        if (problem === "is a website") response.end("<html></html>");
+      });
+      await new Promise((ready) => target.listen(0, "127.0.0.1", ready));
+      const url = `http://127.0.0.1:${target.address().port}`;
+      if (problem === "refuses") await new Promise((closed) => target.close(closed));
       const rpc = await startPublicNetwork(testnet);
       try {
         const servers = server === "RPC" ? ["--rpc", url] : ["--rpc", rpc.url, "--horizon", url];
         const { code, stderr } = await algol(["test", ...servers, "--", "node", "-e", "0"]);
         assert.equal(code, 2);
-        assert.match(stderr, new RegExp(`could not reach .*${server}`, "i"));
-        assert.doesNotMatch(stderr, /undefined|\n\s+at /);
+        const option = `--${server.toLowerCase()}`;
+        assert.match(stderr, new RegExp(`^Could not reach .*${server}.*${option}.*\n$`));
       } finally {
         rpc.close();
-        silent.close();
-        silent.closeAllConnections();
+        target.close();
+        target.closeAllConnections();
       }
     });
   }

@@ -1,6 +1,7 @@
 name: macOS
 
-# Kept apart from CI: GitHub sometimes has no macOS machine and cancels the job after 15 minutes.
+# Intel, because GitHub often has no free Apple silicon machine and then cancels the job.
+# Kept apart from CI, so that a missing machine cannot mark a good commit as failed.
 on:
   push:
     branches: [main]
@@ -11,7 +12,7 @@ permissions:
 
 jobs:
   offline:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
