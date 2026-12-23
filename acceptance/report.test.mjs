@@ -1,8 +1,17 @@
 // Acceptance tests for task 005. Workers must not edit this folder.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
   LIVE,
@@ -253,6 +262,13 @@ test("a run that stops with an error replaces the old report", { timeout: 60_000
   } finally {
     network.close();
   }
+});
+
+test("--report without a file name does not take the next flag for one", () => {
+  const cwd = mkdtempSync(join(folder, "flag-"));
+  const args = [resolve("dist/cli.js"), "test", "--report", "--json", "--", "node", "-e", "0"];
+  assert.equal(spawnSync(process.execPath, args, { cwd }).status, 2);
+  assert.deepEqual(readdirSync(cwd), []);
 });
 
 test("an address with an API key never reaches the page", { timeout: 60_000 }, async () => {

@@ -98,6 +98,17 @@ describe("scan", { concurrency: 4 }, () => {
     assert.equal(report.findings[0].payments.length, 3);
   });
 
+  test("a reused memo is a reference only where at least 80% of the memos are new", async () => {
+    const twice = ["order a", "order b"].flatMap((memo, i) =>
+      [0, HOUR].map((gap) =>
+        payment({ tx: `${memo} ${gap}`, at: 500_000 + i * 600 + gap, memo: text(memo) }),
+      ),
+    );
+    const found = async (others) => levels((await scan([...payouts(others), ...twice])).report);
+    assert.deepEqual(await found(16), ["LIKELY", "LIKELY"]);
+    assert.deepEqual(await found(15), []);
+  });
+
   test("a payroll batch that was sent twice is LIKELY for every recipient", async () => {
     const batch = [0, 90].flatMap((gap, i) =>
       ["ana", "budi", "budi", "citra"].map((to) =>
@@ -348,6 +359,14 @@ describe("scan", { concurrency: 4 }, () => {
     const { code, stdout } = await scan(payouts(450), { fail });
     assert.equal(code, 2);
     assert.doesNotMatch(stdout, /"findings":\s*\[\]/);
+  });
+
+  test("an empty history is only clean if the server knows the account", async () => {
+    const known = await scan([]);
+    assert.deepEqual([known.code, known.report.checked], [0, 0]);
+    // The history comes first, the account second.
+    const unknown = await scan([], { fail: (request) => request === 2 && { status: 404 } });
+    assert.equal(unknown.code, 2);
   });
 
   test("a wrong or unknown address is refused", async () => {
