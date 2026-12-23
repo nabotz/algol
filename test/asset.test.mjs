@@ -15,9 +15,6 @@ import { AlgolError } from "../dist/errors.js";
 import { amount, inspect } from "../dist/ledger.js";
 import { judge } from "../dist/verdict.js";
 
-const horizon = new URL("https://horizon.invalid/");
-const network = (rpc) => ({ rpc, horizon, signal: new AbortController().signal });
-
 function accounts(keys, latestLedger, seqNum) {
   const entries = keys.map((key) => ({ key, val: { type: "account", value: { seqNum } } }));
   return { latestLedger, entries };
@@ -57,7 +54,7 @@ test("a matching payment next to the same code from another issuer is UNKNOWN", 
   };
   const before = { ledger: 40, sequence: 10n };
   const evidence = await inspect(
-    network(server),
+    server,
     { payer, payerKey, recipient, asset, before },
     [{ hash, needsLookup: true }],
     5_000,
@@ -73,6 +70,8 @@ test("a matching payment next to the same code from another issuer is UNKNOWN", 
   assert.match(result.reason, /one payment of 10\.0000000 USDC from the payer/);
   assert.match(result.reason, /type, asset and amount.*STELLAR_ASSET_ISSUER/);
 });
+
+const horizon = new URL("https://horizon.invalid/");
 
 function fundLocally(t, history = () => Response.json({ history_latest_ledger: 42 })) {
   const funded = [];
@@ -97,7 +96,7 @@ test("an account read can fail between a stale snapshot and the required ledger"
       return accounts(keys, 42, 11n);
     },
   };
-  assert.deepEqual(await snapshot(network(server), key, 42), { ledger: 42, sequence: 11n });
+  assert.deepEqual(await snapshot(server, key, 42), { ledger: 42, sequence: 11n });
 });
 
 test("setup waits for Horizon history through lag, a lost reply and an HTTP error", async (t) => {
@@ -121,7 +120,7 @@ test("setup waits for Horizon history through lag, a lost reply and an HTTP erro
       return { status: "SUCCESS", ledger: 42, envelopeXdr };
     },
   };
-  const { before } = await setup(network(server), "USDC");
+  const { before } = await setup(server, horizon, "USDC");
   assert.equal(reads, 4);
   assert.equal(before.ledger, 42);
 });
@@ -137,7 +136,7 @@ test("an unreadable final snapshot names the missing evidence at the deadline", 
   };
   const payer = Keypair.random();
   const evidence = await inspect(
-    network(server),
+    server,
     { payer, before: { ledger: 42, sequence: 10n } },
     [],
     5_000,
@@ -169,7 +168,7 @@ test("a lost setup reply and a refused resend still confirm the original signed 
       };
     },
   };
-  const { asset, payer, recipient, before } = await setup(network(server), "USDC");
+  const { asset, payer, recipient, before } = await setup(server, horizon, "USDC");
   assert.deepEqual(new Set(funded), new Set([payer.publicKey(), recipient, asset.issuer]));
   assert.deepEqual(before, { ledger: 42, sequence: 10n });
   assert.equal(envelopes.length, 2);
@@ -220,7 +219,7 @@ for (const [outcome, reason] of [
         };
       },
     };
-    await assert.rejects(setup(network(server), "USDC"), (error) => {
+    await assert.rejects(setup(server, horizon, "USDC"), (error) => {
       assert.ok(error instanceof AlgolError);
       assert.match(error.message, /test asset could not be prepared/);
       assert.match(error.message, reason);

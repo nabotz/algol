@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { spawn } from "cross-spawn";
 import { redact } from "./errors.js";
 import type { TrialControl } from "./proxy.js";
-import { withTimeout } from "./stop.js";
+import { active } from "./stop.js";
 import type { Run } from "./verdict.js";
 
 function group(pid: number, signal: "SIGKILL" | 0) {
@@ -16,62 +16,42 @@ function group(pid: number, signal: "SIGKILL" | 0) {
   }
 }
 
-function exited(child: ChildProcess) {
-  return child.exitCode !== null || child.signalCode !== null;
-}
-
 function stopTree(child: ChildProcess) {
   const { pid } = child;
   if (!pid) return false;
   if (process.platform !== "win32") return group(pid, "SIGKILL");
-  if (exited(child)) return false;
-  const { error } = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+  if (child.exitCode !== null || child.signalCode !== null) return false;
+  const { status } = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
     stdio: "ignore",
     windowsHide: true,
     timeout: 2_000,
   });
-  if (error) {
-    child.kill("SIGKILL");
-    console.error("Could not stop the command's process tree:", redact(error.message));
-  }
   // A wrapper can exit as its children die, leaving taskkill with a nonzero status.
-  // The command's exit, not taskkill's, tells us whether it stopped.
+  if (status !== 0 && child.kill("SIGKILL")) {
+    console.error("Could not stop the whole command tree.");
+  }
   return true;
 }
 
-function watchTree(child: ChildProcess, signal: AbortSignal) {
-  function kill() {
-    try {
-      stopTree(child);
-    } catch (error) {
-      console.error("Could not stop the command's process tree:", redact(String(error)));
-    }
-  }
-  signal.addEventListener("abort", kill, { once: true });
-  return () => {
-    // Even after exit and EOF a Unix group can have children without inherited output.
-    if (!signal.aborted && (!child.pid || process.platform === "win32" || !group(child.pid, 0)))
-      signal.removeEventListener("abort", kill);
+function watchTree(child: ChildProcess) {
+  const kill = () => stopTree(child);
+  active.trees.add(kill);
+  return {
+    kill,
+    [Symbol.dispose]() {
+      // A Unix group can outlive its leader and its pipes, even into the retry.
+      if (!child.pid || process.platform === "win32" || !group(child.pid, 0))
+        active.trees.delete(kill);
+    },
   };
-}
-
-async function waitForExit(child: ChildProcess) {
-  if (!child.pid || exited(child)) return;
-  try {
-    await once(child, "exit", { signal: AbortSignal.timeout(1_000) });
-  } catch {
-    console.error("Could not confirm that the command stopped.");
-  }
 }
 
 export async function run(
   [command, ...args]: string[],
   env: NodeJS.ProcessEnv,
   timeout: number,
-  { startRun, signal }: Pick<TrialControl, "startRun" | "signal">,
+  start?: TrialControl["startRun"],
 ): Promise<Run> {
-  // Both the initial command and every retry pass this gate, immediately before spawn.
-  signal.throwIfAborted();
   let child;
   try {
     child = spawn(command, args, {
@@ -81,7 +61,7 @@ export async function run(
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch {
-    startRun();
+    start?.();
     return { exitCode: null, timedOut: false };
   }
   // Redact whole lines, even when a key spans two output chunks.
@@ -90,55 +70,47 @@ export async function run(
       console.error(redact(line));
     });
   }
-  const unwatch = watchTree(child, signal);
-  const deadline = withTimeout(signal, timeout);
-  let stopping = false;
-  startRun(() => {
-    if (exited(child) || deadline.aborted) return false;
-    stopping = stopTree(child);
-    return stopping;
+  using tree = watchTree(child);
+  const deadline = AbortSignal.timeout(timeout);
+  const state = { stopping: false };
+  start?.(() => {
+    // The command may already have exited while its output is still open.
+    if (child.exitCode !== null || child.signalCode !== null || deadline.aborted) return false;
+    state.stopping = tree.kill();
+    return state.stopping;
   });
-  try {
-    const result = await commandResult(child, deadline, () => stopping);
-    signal.throwIfAborted();
-    return result;
-  } catch {
-    if (signal.aborted) {
-      // The abort listener has already killed the tree. Don't let the proxy cut a held reply
-      // until the command has exited, even if a descendant keeps its output open.
-      await waitForExit(child);
-      signal.throwIfAborted();
-    }
-    if (!deadline.aborted) return { exitCode: null, timedOut: false };
-    stopTree(child);
-    return { exitCode: null, timedOut: true };
-  } finally {
-    unwatch();
+
+  const detach = () => {
     // A detached descendant may keep the pipes open after the command exits.
     child.stdout.destroy();
     child.stderr.destroy();
     child.unref();
-  }
-}
+  };
 
-async function commandResult(
-  child: ChildProcess,
-  signal: AbortSignal,
-  stopping: () => boolean,
-): Promise<Run> {
-  // Subscribe to both up front: close can follow exit in the same tick.
-  const closed = once(child, "close", { signal });
-  const outcome: unknown[] = await Promise.race([once(child, "exit", { signal }), closed]);
-  const [code, killed] = outcome;
-  if (stopping()) {
-    // Windows and wrappers can report a nonzero exit instead of a signal.
-    return code === 0
-      ? { exitCode: 0, timedOut: false }
-      : { exitCode: null, timedOut: false, killed: true };
+  try {
+    // Subscribe to both up front: close can follow exit in the same tick.
+    const closed = once(child, "close", { signal: deadline });
+    const outcome: unknown[] = await Promise.race([
+      once(child, "exit", { signal: deadline }),
+      closed,
+    ]);
+    const [code, signal] = outcome;
+    if (state.stopping) {
+      detach();
+      // Windows and wrappers can report a nonzero exit instead of a signal.
+      return code === 0
+        ? { exitCode: 0, timedOut: false }
+        : { exitCode: null, timedOut: false, killed: true };
+    }
+    if (signal) tree.kill();
+    await closed;
+    return { exitCode: signal || typeof code !== "number" ? null : code, timedOut: false };
+  } catch {
+    if (!deadline.aborted) return { exitCode: null, timedOut: false };
+    tree.kill();
+    detach();
+    return { exitCode: null, timedOut: true };
   }
-  if (killed) stopTree(child);
-  await closed;
-  return { exitCode: killed || typeof code !== "number" ? null : code, timedOut: false };
 }
 
 export async function runApp(
@@ -148,7 +120,7 @@ export async function runApp(
   timeout: number,
 ) {
   async function attempt() {
-    const result = await run(command, env, timeout, proxy);
+    const result = await run(command, env, timeout, proxy.startRun);
     proxy.endRun(result);
     return result;
   }

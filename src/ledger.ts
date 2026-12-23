@@ -11,7 +11,6 @@ import {
 import { snapshot, type Accounts } from "./accounts.js";
 import { AlgolError, shareableReason } from "./errors.js";
 import { poll } from "./poll.js";
-import type { Testnet } from "./test.js";
 
 const { NOT_FOUND, FAILED } = rpc.Api.GetTransactionStatus;
 type Decoded = { hash: string; tx: Transaction };
@@ -47,17 +46,13 @@ export function provesAbsence(
 }
 
 export async function resolveSubmission(
-  { rpc: server, signal }: Testnet,
+  server: rpc.Server,
   sub: Submission,
   startLedger: number,
   deadline: number,
 ) {
   if (sub.receipt) return sub.receipt;
-  const replies = poll(
-    signal,
-    deadline,
-    async () => sub.receipt ?? server.getTransaction(sub.hash),
-  );
+  const replies = poll(deadline, async () => sub.receipt ?? server.getTransaction(sub.hash));
   for await (const result of replies) {
     if (result.status !== NOT_FOUND || provesAbsence(result, startLedger, sub.maxTime)) {
       sub.receipt = result;
@@ -68,7 +63,7 @@ export async function resolveSubmission(
 }
 
 export async function inspect(
-  network: Testnet,
+  server: rpc.Server,
   { payer, recipient, payerKey, before, asset }: Accounts,
   submissions: Iterable<Submission>,
   timeout: number,
@@ -82,7 +77,7 @@ export async function inspect(
   try {
     for (const sub of submissions) {
       if (!sub.needsLookup) continue;
-      const result = await resolveSubmission(network, sub, before.ledger, deadline);
+      const result = await resolveSubmission(server, sub, before.ledger, deadline);
       if (!result) {
         problem = `RPC could not confirm the outcome of ${sub.hash} in time. Check the transaction before retrying.`;
         continue;
@@ -100,14 +95,13 @@ export async function inspect(
       if (result.status === FAILED) continue;
       problem = collectPayments(transaction, result, expected, payments) ?? problem;
     }
-    const after = await snapshot(network, payerKey, finalLedger);
+    const after = await snapshot(server, payerKey, finalLedger);
     finalLedger = after.ledger;
     if (after.sequence - before.sequence !== landed) {
       problem ??=
         "The payer sequence does not match observed transactions; route every submission through the proxy.";
     }
   } catch (error) {
-    network.signal.throwIfAborted();
     problem = shareableReason(
       error,
       "RPC could not verify the ledger evidence; check the transactions before retrying.",

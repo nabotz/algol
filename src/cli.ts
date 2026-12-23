@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
-import { promisify } from "node:util";
 import { redact } from "./errors.js";
 import { field } from "./json.js";
 import { commandHelp, generalHelp, wantsHelp } from "./options.js";
@@ -43,8 +42,8 @@ async function main(argv: string[]) {
       if (verdict === "NOT_PAID") console.error(`${code === 0 ? "Warning" : "Error"}: ${reason}`);
       if (!json) console.log(`${fault}: ${verdict} (${paid}/${expected}) — ${reason}`);
     },
-    json(network, trials, error) {
-      console.log(JSON.stringify({ version: 1, network, trials, error }));
+    json(line) {
+      console.log(line);
     },
     error(message) {
       console.error(message);
@@ -52,13 +51,4 @@ async function main(argv: string[]) {
   });
 }
 
-const code = await main(process.argv.slice(2));
-process.exitCode = code;
-if (code >= 128) {
-  // Cancelling fetch can leave a TLS handshake alive. Cleanup and the report are complete;
-  // flush both pipes before exiting so even a large JSON result reaches the caller intact.
-  await Promise.all(
-    [process.stdout, process.stderr].map((stream) => promisify(stream.write.bind(stream))("")),
-  );
-  process.exit(code);
-}
+process.exitCode = await main(process.argv.slice(2));

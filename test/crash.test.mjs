@@ -113,8 +113,7 @@ async function trial(t, mode, asset = Asset.native()) {
     },
   };
   const timeout = mode === "hang" ? 2_000 : 5_000;
-  const config = { rpc, tls: cert.tls, signal: new AbortController().signal };
-  const proxy = await startProxy(config, "crash", before.ledger, timeout);
+  const proxy = await startProxy({ rpc, tls: cert.tls }, "crash", before.ledger, timeout);
   const command = [process.execPath, "test/crash-app.mjs", mode, ...envelopes];
   const env = {
     ...process.env,
@@ -124,7 +123,7 @@ async function trial(t, mode, asset = Asset.native()) {
   };
   const runs = await runApp(proxy, command, env, timeout);
   const ledger = await inspect(
-    config,
+    rpc,
     { payer, recipient, payerKey, before, asset },
     proxy.submissions.values(),
     timeout,

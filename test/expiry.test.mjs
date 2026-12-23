@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { provesAbsence, resolveSubmission } from "../dist/ledger.js";
 
-const network = (rpc) => ({ rpc, signal: new AbortController().signal });
-
 const missing = {
   status: "NOT_FOUND",
   oldestLedger: 42,
@@ -29,7 +27,7 @@ test("a lost lookup between NOT_FOUND and a ledger failure does not hide the fai
     },
   };
   const sub = { hash: "a".repeat(64), maxTime: 1001, needsLookup: true };
-  const receipt = await resolveSubmission(network(server), sub, 42, Date.now() + 5_000);
+  const receipt = await resolveSubmission(server, sub, 42, Date.now() + 5_000);
   assert.equal(receipt.status, "FAILED");
   assert.equal(receipt.ledger, 61);
 });
@@ -38,5 +36,5 @@ test("a stalled lookup cannot outlast the receipt deadline", { timeout: 2_000 },
   const pending = Promise.withResolvers();
   const server = { getTransaction: () => pending.promise };
   const sub = { hash: "b".repeat(64), maxTime: 0, needsLookup: true };
-  assert.equal(await resolveSubmission(network(server), sub, 42, Date.now() + 50), undefined);
+  assert.equal(await resolveSubmission(server, sub, 42, Date.now() + 50), undefined);
 });

@@ -70,12 +70,12 @@ test("without -- a final --json still works and the old report is retired", (t) 
   assert.doesNotMatch(html, /old result/);
 });
 
-test("a double payment still leads the report when the control never paid", async (t) => {
+test("a double payment still leads the report when the control never paid", (t) => {
   const file = join(folder(t), "mixed.html");
-  const save = await prepareReport(file);
+  const save = prepareReport(file);
   const failed = { exitCode: 1, timedOut: false };
   const payment = { hash: "b".repeat(64), ledger: 123, at: "2026-01-01T00:00:00Z" };
-  await save([
+  save([
     {
       fault: "none",
       verdict: "NOT_PAID",
@@ -104,11 +104,11 @@ test("a double payment still leads the report when the control never paid", asyn
   assert.doesNotMatch(html, /issuer1|issuer2|XLM/);
 });
 
-test("an incomplete report keeps both payments in a completed transaction and escapes the reason", async (t) => {
+test("an incomplete report keeps both payments in a completed transaction and escapes the reason", (t) => {
   const file = join(folder(t), "partial.html");
-  const save = await prepareReport(file);
+  const save = prepareReport(file);
   const payment = { hash: "a".repeat(64), ledger: 123, at: "2026-01-01T00:00:00Z" };
-  await save(
+  save(
     [
       {
         fault: "none",
