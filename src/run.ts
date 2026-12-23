@@ -11,7 +11,9 @@ function group(pid: number, signal: "SIGKILL" | 0) {
   try {
     return process.kill(-pid, signal);
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+    if (!(error instanceof Error && "code" in error)) throw error;
+    // macOS reports EPERM instead of ESRCH when only zombies remain in the group.
+    if (error.code === "ESRCH" || error.code === "EPERM") return false;
     throw error;
   }
 }
